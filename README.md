@@ -1,6 +1,6 @@
 # ArriVersed
 
-A web-based public transport terminal dispatch, AI webcam seat occupancy counter, and route ETA monitoring system built for inter-town commuter hubs (Calamba, Sto. Tomas, Lipa, and Batangas City).
+A web-based public transport terminal dispatch, AI webcam seat occupancy counter, and route ETA monitoring system built for inter-town commuter hubs.
 
 ## Overview
 **ArriVersed** replaces manual clipboard headcounts at busy bus and modern jeepney terminals with browser-based computer vision and real-time commuter updates. Using a standard front-facing webcam feed and **TensorFlow.js (COCO-SSD)**, the system automatically detects seated passengers, updates available seat counts in a relational database, and broadcasts live bay assignments, highway ETAs, and destination weather advisories to waiting commuters.

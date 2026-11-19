@@ -1,0 +1,91 @@
+{
+  "routes": {
+    "calamba_to_batangas": {
+      "name": "Calamba to Batangas City",
+      "direction": "outbound",
+      "origin": {
+        "label": "Calamba Crossing",
+        "lat": 14.2117,
+        "lng": 121.1653
+      },
+      "destination": {
+        "label": "Batangas Grand Terminal",
+        "lat": 13.7885,
+        "lng": 121.0598
+      },
+      "telemetry": {
+        "eta_minutes": 58,
+        "traffic_delay_minutes": 8,
+        "weather_temp_c": 29,
+        "weather_condition": "Partly Cloudy",
+        "last_updated": 1763600000000
+      }
+    },
+    "batangas_to_calamba": {
+      "name": "Batangas City to Calamba",
+      "direction": "inbound",
+      "origin": {
+        "label": "Batangas Grand Terminal",
+        "lat": 13.7885,
+        "lng": 121.0598
+      },
+      "destination": {
+        "label": "Calamba Crossing",
+        "lat": 14.2117,
+        "lng": 121.1653
+      },
+      "telemetry": {
+        "eta_minutes": 62,
+        "traffic_delay_minutes": 11,
+        "weather_temp_c": 28,
+        "weather_condition": "Partly Cloudy",
+        "last_updated": 1763600000000
+      }
+    }
+  },
+  "vehicles": {
+    "veh_01": {
+      "plate_number": "DLA-4821",
+      "type": "Aircon Bus",
+      "default_capacity": 45
+    },
+    "veh_02": {
+      "plate_number": "SIM-1010",
+      "type": "Demo Simulation Bus",
+      "default_capacity": 10
+    }
+  },
+  "bays": {
+    "bay_01": {
+      "bay_label": "Bay 01",
+      "route_id": "calamba_to_batangas",
+      "vehicle_id": "veh_02",
+      "plate_number": "SIM-1010",
+      "status": "BOARDING",
+      "max_capacity": 10,
+      "ai_detected_count": 0,
+      "manual_offset": 0,
+      "occupied_seats": 0,
+      "ai_sync_enabled": true,
+      "departed_at": null,
+      "estimated_arrival_at": null,
+      "updated_at": 1763600000000
+    },
+    "bay_02": {
+      "bay_label": "Bay 02",
+      "route_id": "batangas_to_calamba",
+      "vehicle_id": "veh_01",
+      "plate_number": "DLA-4821",
+      "status": "QUEUED",
+      "max_capacity": 45,
+      "ai_detected_count": 0,
+      "manual_offset": 0,
+      "occupied_seats": 0,
+      "ai_sync_enabled": false,
+      "departed_at": null,
+      "estimated_arrival_at": null,
+      "updated_at": 1763600000000
+    }
+  },
+  "trip_logs": {}
+}

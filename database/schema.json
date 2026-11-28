@@ -1,90 +1,70 @@
 {
+  "bays": {
+    "bay_01": {
+      "name": "Bay 01",
+      "routeId": "calamba_to_batangas",
+      "vehicleId": "veh_01",
+      "status": "BOARDING",
+      "occupiedSeats": 12,
+      "departedAt": null,
+      "etaMinutesAtDeparture": null,
+      "lastUpdated": 1764300000000
+    },
+    "bay_02": {
+      "name": "Bay 02",
+      "routeId": "batangas_to_calamba",
+      "vehicleId": "veh_02",
+      "status": "QUEUED",
+      "occupiedSeats": 0,
+      "departedAt": null,
+      "etaMinutesAtDeparture": null,
+      "lastUpdated": 1764300000000
+    }
+  },
   "routes": {
     "calamba_to_batangas": {
       "name": "Calamba to Batangas City",
-      "direction": "outbound",
-      "origin": {
-        "label": "Calamba Crossing",
-        "lat": 14.2117,
-        "lng": 121.1653
-      },
-      "destination": {
-        "label": "Batangas Grand Terminal",
-        "lat": 13.7885,
-        "lng": 121.0598
-      },
-      "telemetry": {
-        "eta_minutes": 58,
-        "traffic_delay_minutes": 8,
-        "weather_temp_c": 29,
-        "weather_condition": "Partly Cloudy",
-        "last_updated": 1763600000000
-      }
+      "direction": "southbound",
+      "originName": "Calamba Crossing Terminal",
+      "destName": "Batangas City Grand Terminal",
+      "originLat": 14.2059,
+      "originLng": 121.1566,
+      "destLat": 13.7885,
+      "destLng": 121.0617,
+      "etaMinutes": 55,
+      "trafficDelayMinutes": 5,
+      "distanceKm": 51.4,
+      "weatherTempC": 29,
+      "weatherLabel": "Partly Cloudy",
+      "lastSynced": 1764300000000
     },
     "batangas_to_calamba": {
       "name": "Batangas City to Calamba",
-      "direction": "inbound",
-      "origin": {
-        "label": "Batangas Grand Terminal",
-        "lat": 13.7885,
-        "lng": 121.0598
-      },
-      "destination": {
-        "label": "Calamba Crossing",
-        "lat": 14.2117,
-        "lng": 121.1653
-      },
-      "telemetry": {
-        "eta_minutes": 62,
-        "traffic_delay_minutes": 11,
-        "weather_temp_c": 28,
-        "weather_condition": "Partly Cloudy",
-        "last_updated": 1763600000000
-      }
+      "direction": "northbound",
+      "originName": "Batangas City Grand Terminal",
+      "destName": "Calamba Crossing Terminal",
+      "originLat": 13.7885,
+      "originLng": 121.0617,
+      "destLat": 14.2059,
+      "destLng": 121.1566,
+      "etaMinutes": 58,
+      "trafficDelayMinutes": 8,
+      "distanceKm": 51.4,
+      "weatherTempC": 30,
+      "weatherLabel": "Clear Sky",
+      "lastSynced": 1764300000000
     }
   },
   "vehicles": {
     "veh_01": {
-      "plate_number": "DLA-4821",
-      "type": "Aircon Bus",
-      "default_capacity": 45
+      "plateNumber": "NAA-4821",
+      "unitLabel": "DLTB Co. #104",
+      "capacity": 45
     },
     "veh_02": {
-      "plate_number": "SIM-1010",
-      "type": "Demo Simulation Bus",
-      "default_capacity": 10
-    }
-  },
-  "bays": {
-    "bay_01": {
-      "bay_label": "Bay 01",
-      "route_id": "calamba_to_batangas",
-      "vehicle_id": "veh_02",
-      "plate_number": "SIM-1010",
-      "status": "BOARDING",
-      "max_capacity": 10,
-      "ai_detected_count": 0,
-      "manual_offset": 0,
-      "occupied_seats": 0,
-      "ai_sync_enabled": true,
-      "departed_at": null,
-      "estimated_arrival_at": null,
-      "updated_at": 1763600000000
-    },
-    "bay_02": {
-      "bay_label": "Bay 02",
-      "route_id": "batangas_to_calamba",
-      "vehicle_id": "veh_01",
-      "plate_number": "DLA-4821",
-      "status": "QUEUED",
-      "max_capacity": 45,
-      "ai_detected_count": 0,
-      "manual_offset": 0,
-      "occupied_seats": 0,
-      "ai_sync_enabled": false,
-      "departed_at": null,
-      "estimated_arrival_at": null,
-      "updated_at": 1763600000000
+      "plateNumber": "NBC-7319",
+      "unitLabel": "ALPS Bus #208",
+      "capacity": 49
     }
   },
   "trip_logs": {}

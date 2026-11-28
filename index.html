@@ -3,12 +3,53 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ArriVersed — Live Commuter Board</title>
+  <title>ArriVersed - Live Commuter Board</title>
+  <link rel="stylesheet" href="./css/styles.css" />
 </head>
 <body>
-  <h1>ArriVersed Live Bays</h1>
-  <div id="status">Connecting to Firebase...</div>
-  <pre id="bays-output">Loading...</pre>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div>
+          <h1>ArriVersed</h1>
+          <span>Calamba - Batangas City Live Terminal Board</span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="connection-badge" class="pill pill-offline">Connecting...</span>
+        <span id="clock-display" class="hint-text"></span>
+        <a href="./dispatcher.html" class="btn btn-sm">Operator Login</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="section">
+      <div class="section-header">
+        <h2>Route Highway ETA & Destination Weather</h2>
+        <span id="telemetry-sync-note" class="hint-text">Waiting for route telemetry...</span>
+      </div>
+      <div id="telemetry-strip" class="telemetry-strip"></div>
+    </section>
+
+    <section class="section">
+      <div class="filter-bar">
+        <h2>Live Terminal Bays</h2>
+        <div class="filter-tabs" id="filter-tabs">
+          <button class="btn btn-sm filter-tab active" data-filter="all">All Routes</button>
+          <button class="btn btn-sm filter-tab" data-filter="calamba_to_batangas">Calamba to Batangas City</button>
+          <button class="btn btn-sm filter-tab" data-filter="batangas_to_calamba">Batangas City to Calamba</button>
+        </div>
+      </div>
+      <div id="bays-grid" class="grid-bays">
+        <div class="card">Loading live bay data...</div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      ArriVersed Public Commuter Portal (Read-Only Real-Time Sync)
+    </footer>
+  </main>
 
   <script type="module" src="./js/commuter.js"></script>
 </body>

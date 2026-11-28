@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ArriVersed - Operator Console</title>
+  <link rel="stylesheet" href="./css/styles.css" />
+  <!-- TensorFlow.js & COCO-SSD for Client-Side AI Seat Counter -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div>
+          <h1>ArriVersed Console</h1>
+          <span>Authenticated Admin & Dispatcher Portal</span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <a href="./index.html" class="btn btn-sm" target="_blank">Open Commuter Board</a>
+        <span id="operator-email" class="hint-text hidden"></span>
+        <button id="logout-btn" class="btn btn-danger btn-sm hidden">Log Out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Login View -->
+    <section id="auth-section" class="auth-wrapper">
+      <div class="card">
+        <h2 style="margin-bottom: 6px;">Operator Sign In</h2>
+        <p class="hint-text" style="margin-bottom: 16px;">
+          Sign in with your Firebase Admin Email and Password to manage bays, AI camera, and trip logs.
+        </p>
+        <form id="login-form">
+          <div style="margin-bottom: 12px;">
+            <label for="login-email">Email</label>
+            <input type="email" id="login-email" required placeholder="admin@arriversed.com" />
+          </div>
+          <div style="margin-bottom: 16px;">
+            <label for="login-password">Password</label>
+            <input type="password" id="login-password" required placeholder="Enter password" />
+          </div>
+          <button type="submit" class="btn btn-primary" style="width: 100%;">Log In</button>
+          <div id="login-error" class="error-text"></div>
+        </form>
+      </div>
+    </section>
+
+    <!-- Protected Dashboard -->
+    <div id="dashboard-section" class="hidden">
+      <!-- 1. Bay Controls -->
+      <section class="section">
+        <div class="section-header">
+          <h2>1. Live Terminal Bay Controls</h2>
+          <button id="sync-telemetry-btn" class="btn btn-primary btn-sm">Sync Traffic & Weather Now</button>
+        </div>
+        <p id="telemetry-status" class="hint-text" style="margin-bottom: 12px;">
+          Auto-syncs every 5 minutes while console is open.
+        </p>
+        <div id="dispatcher-bays-grid" class="grid-bays"></div>
+      </section>
+
+      <!-- 2. AI Webcam Counter -->
+      <section class="section">
+        <div class="section-header">
+          <h2>2. AI Webcam Seat Counter (TensorFlow.js COCO-SSD)</h2>
+          <span id="ai-status" class="pill status-QUEUED">Idle</span>
+        </div>
+        <div class="card">
+          <div class="form-grid" style="align-items: end;">
+            <div>
+              <label for="ai-bay-select">Target Bay</label>
+              <select id="ai-bay-select"></select>
+            </div>
+            <div>
+              <label for="ai-autosync">Auto-Sync Stable Count to Firebase</label>
+              <select id="ai-autosync">
+                <option value="on">Enabled (2s debounce)</option>
+                <option value="off">Preview Only (Manual Override)</option>
+              </select>
+            </div>
+            <div class="control-row" style="margin-top: 0;">
+              <button id="ai-start-btn" class="btn btn-success">Start AI Camera</button>
+              <button id="ai-stop-btn" class="btn btn-danger" disabled>Stop Camera</button>
+            </div>
+          </div>
+
+          <div class="ai-viewport">
+            <video id="ai-video" playsinline muted></video>
+            <canvas id="ai-canvas"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Fleet & Route CRUD -->
+      <section class="section">
+        <div class="section-header">
+          <h2>3. Fleet & Route Management (CRUD)</h2>
+        </div>
+        <div class="grid-2">
+          <!-- Vehicles CRUD -->
+          <div class="card">
+            <h3 style="margin-bottom: 10px;">Vehicles</h3>
+            <form id="vehicle-form">
+              <div class="form-grid">
+                <div>
+                  <label for="veh-id">Vehicle ID</label>
+                  <input id="veh-id" required placeholder="veh_03" />
+                </div>
+                <div>
+                  <label for="veh-unit">Unit Label</label>
+                  <input id="veh-unit" required placeholder="JAC Liner #305" />
+                </div>
+                <div>
+                  <label for="veh-plate">Plate Number</label>
+                  <input id="veh-plate" required placeholder="NDF-9012" />
+                </div>
+                <div>
+                  <label for="veh-cap">Capacity</label>
+                  <input id="veh-cap" type="number" min="1" max="100" value="45" required />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">Save Vehicle</button>
+            </form>
+            <div class="table-wrap" style="margin-top: 14px;">
+              <table>
+                <thead>
+                  <tr><th>ID</th><th>Unit</th><th>Plate</th><th>Cap</th><th>Action</th></tr>
+                </thead>
+                <tbody id="vehicles-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Routes CRUD -->
+          <div class="card">
+            <h3 style="margin-bottom: 10px;">Routes</h3>
+            <form id="route-form">
+              <div class="form-grid">
+                <div>
+                  <label for="route-id">Route ID</label>
+                  <input id="route-id" required placeholder="calamba_to_lipa" />
+                </div>
+                <div>
+                  <label for="route-name">Route Name</label>
+                  <input id="route-name" required placeholder="Calamba to Lipa" />
+                </div>
+                <div>
+                  <label for="route-olat">Origin Lat</label>
+                  <input id="route-olat" type="number" step="any" required value="14.2059" />
+                </div>
+                <div>
+                  <label for="route-olng">Origin Lng</label>
+                  <input id="route-olng" type="number" step="any" required value="121.1566" />
+                </div>
+                <div>
+                  <label for="route-dlat">Dest Lat</label>
+                  <input id="route-dlat" type="number" step="any" required value="13.7885" />
+                </div>
+                <div>
+                  <label for="route-dlng">Dest Lng</label>
+                  <input id="route-dlng" type="number" step="any" required value="121.0617" />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">Save Route</button>
+            </form>
+            <div class="table-wrap" style="margin-top: 14px;">
+              <table>
+                <thead>
+                  <tr><th>ID</th><th>Name</th><th>ETA</th><th>Weather</th><th>Action</th></tr>
+                </thead>
+                <tbody id="routes-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Trip Logs & CSV Export -->
+      <section class="section">
+        <div class="section-header">
+          <h2>4. Departed Trip Logs</h2>
+          <button id="export-csv-btn" class="btn btn-success btn-sm">Export CSV</button>
+        </div>
+        <div class="card table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Departed At</th>
+                <th>Bay</th>
+                <th>Route</th>
+                <th>Bus</th>
+                <th>Passengers</th>
+                <th>ETA (mins)</th>
+                <th>Weather</th>
+              </tr>
+            </thead>
+            <tbody id="logs-tbody">
+              <tr><td colspan="7" class="hint-text">No trip logs recorded yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script type="module" src="./js/dispatcher.js"></script>
+</body>
+</html>

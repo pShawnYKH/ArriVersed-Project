@@ -1,0 +1,500 @@
+import {
+  signInWithEmailAndPassword,
+  signOut,
+  onAuthStateChanged
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {
+  ref,
+  onValue,
+  update,
+  set,
+  remove,
+  push
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+import { db, auth, dbPath, escapeHtml, formatTime } from "./firebase-init.js";
+import { syncAllRoutesTelemetry } from "./telemetry.js";
+import { AIVisionCounter } from "./ai-vision.js";
+
+// DOM Elements
+const authSection = document.getElementById("auth-section");
+const dashboardSection = document.getElementById("dashboard-section");
+const loginForm = document.getElementById("login-form");
+const loginError = document.getElementById("login-error");
+const operatorEmailEl = document.getElementById("operator-email");
+const logoutBtn = document.getElementById("logout-btn");
+
+const baysGridEl = document.getElementById("dispatcher-bays-grid");
+const syncTelemetryBtn = document.getElementById("sync-telemetry-btn");
+const telemetryStatusEl = document.getElementById("telemetry-status");
+
+const aiBaySelect = document.getElementById("ai-bay-select");
+const aiAutoSync = document.getElementById("ai-autosync");
+const aiStartBtn = document.getElementById("ai-start-btn");
+const aiStopBtn = document.getElementById("ai-stop-btn");
+const aiStatusEl = document.getElementById("ai-status");
+
+const vehicleForm = document.getElementById("vehicle-form");
+const vehiclesTbody = document.getElementById("vehicles-tbody");
+const routeForm = document.getElementById("route-form");
+const routesTbody = document.getElementById("routes-tbody");
+const logsTbody = document.getElementById("logs-tbody");
+const exportCsvBtn = document.getElementById("export-csv-btn");
+
+let state = {
+  bays: {},
+  routes: {},
+  vehicles: {},
+  trip_logs: {}
+};
+
+let listenersAttached = false;
+let telemetryTimer = null;
+
+// Initialize AI Vision Controller
+const aiCounter = new AIVisionCounter({
+  videoEl: document.getElementById("ai-video"),
+  canvasEl: document.getElementById("ai-canvas"),
+  onStatus: (msg) => {
+    aiStatusEl.textContent = msg;
+  },
+  onStableCount: async (count) => {
+    if (aiAutoSync.value !== "on") return;
+    const bayId = aiBaySelect.value;
+    if (!bayId || !state.bays[bayId]) return;
+    await setBaySeats(bayId, count);
+  }
+});
+
+// Auth Handling
+loginForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  loginError.textContent = "";
+  const email = document.getElementById("login-email").value.trim();
+  const password = document.getElementById("login-password").value;
+
+  try {
+    await signInWithEmailAndPassword(auth, email, password);
+  } catch (err) {
+    loginError.textContent = `Login failed: ${err.message}`;
+  }
+});
+
+logoutBtn.addEventListener("click", async () => {
+  aiCounter.stop();
+  if (telemetryTimer) clearInterval(telemetryTimer);
+  await signOut(auth);
+});
+
+onAuthStateChanged(auth, (user) => {
+  if (user) {
+    authSection.classList.add("hidden");
+    dashboardSection.classList.remove("hidden");
+    operatorEmailEl.textContent = user.email;
+    operatorEmailEl.classList.remove("hidden");
+    logoutBtn.classList.remove("hidden");
+
+    if (!listenersAttached) {
+      attachListeners();
+      listenersAttached = true;
+    }
+
+    if (telemetryTimer) clearInterval(telemetryTimer);
+    telemetryTimer = setInterval(runTelemetrySync, 5 * 60 * 1000);
+  } else {
+    authSection.classList.remove("hidden");
+    dashboardSection.classList.add("hidden");
+    operatorEmailEl.classList.add("hidden");
+    logoutBtn.classList.add("hidden");
+    aiCounter.stop();
+  }
+});
+
+function attachListeners() {
+  onValue(ref(db, dbPath("bays")), (snap) => {
+    state.bays = snap.val() || {};
+    renderBays();
+    renderAiBayOptions();
+  });
+
+  onValue(ref(db, dbPath("routes")), (snap) => {
+    state.routes = snap.val() || {};
+    renderBays();
+    renderRoutesTable();
+  });
+
+  onValue(ref(db, dbPath("vehicles")), (snap) => {
+    state.vehicles = snap.val() || {};
+    renderBays();
+    renderVehiclesTable();
+  });
+
+  onValue(ref(db, dbPath("trip_logs")), (snap) => {
+    state.trip_logs = snap.val() || {};
+    renderLogsTable();
+  });
+}
+
+// Seat Update Helper
+async function setBaySeats(bayId, targetSeats) {
+  const bay = state.bays[bayId];
+  if (!bay) return;
+  const vehicle = state.vehicles[bay.vehicleId] || {};
+  const capacity = Number(vehicle.capacity || 45);
+  const clamped = Math.max(0, Math.min(capacity, Number(targetSeats)));
+
+  let nextStatus = bay.status || "BOARDING";
+  if (nextStatus === "BOARDING" || nextStatus === "FULL") {
+    nextStatus = clamped >= capacity ? "FULL" : "BOARDING";
+  }
+
+  await update(ref(db, dbPath(`bays/${bayId}`)), {
+    occupiedSeats: clamped,
+    status: nextStatus,
+    lastUpdated: Date.now()
+  });
+}
+
+// Render Bay Controls
+function renderBays() {
+  const bayEntries = Object.entries(state.bays || {});
+  if (!bayEntries.length) {
+    baysGridEl.innerHTML = `<div class="card">No bays found in Firebase.</div>`;
+    return;
+  }
+
+  const routeOptions = (selected) =>
+    Object.entries(state.routes)
+      .map(
+        ([id, r]) =>
+          `<option value="${escapeHtml(id)}" ${id === selected ? "selected" : ""}>${escapeHtml(r.name)}</option>`
+      )
+      .join("");
+
+  const vehicleOptions = (selected) =>
+    Object.entries(state.vehicles)
+      .map(
+        ([id, v]) =>
+          `<option value="${escapeHtml(id)}" ${id === selected ? "selected" : ""}>${escapeHtml(v.unitLabel)} (${escapeHtml(v.plateNumber)} - ${v.capacity} seats)</option>`
+      )
+      .join("");
+
+  baysGridEl.innerHTML = bayEntries
+    .map(([bayId, bay]) => {
+      const vehicle = state.vehicles[bay.vehicleId] || {};
+      const capacity = Number(vehicle.capacity || 45);
+      const occupied = Number(bay.occupiedSeats ?? 0);
+      const status = bay.status || "QUEUED";
+
+      return `
+        <div class="card" data-bay-id="${escapeHtml(bayId)}">
+          <div class="card-header">
+            <div>
+              <div class="card-title">${escapeHtml(bay.name || bayId)}</div>
+              <div class="card-sub">Updated: ${formatTime(bay.lastUpdated)}</div>
+            </div>
+            <span class="pill status-${escapeHtml(status)}">${escapeHtml(status)}</span>
+          </div>
+
+          <div class="form-grid">
+            <div>
+              <label>Route</label>
+              <select class="bay-route-select" data-bay="${escapeHtml(bayId)}">
+                ${routeOptions(bay.routeId)}
+              </select>
+            </div>
+            <div>
+              <label>Vehicle</label>
+              <select class="bay-vehicle-select" data-bay="${escapeHtml(bayId)}">
+                ${vehicleOptions(bay.vehicleId)}
+              </select>
+            </div>
+          </div>
+
+          <div class="seat-stats">
+            <div><span class="seat-big">${occupied}</span> / ${capacity} passengers</div>
+            <div class="hint-text">${Math.max(0, capacity - occupied)} left</div>
+          </div>
+
+          <div class="control-row">
+            <button class="btn btn-sm" data-action="dec" data-bay="${escapeHtml(bayId)}">-1 Seat</button>
+            <button class="btn btn-primary btn-sm" data-action="inc" data-bay="${escapeHtml(bayId)}">+1 Seat</button>
+            <button class="btn btn-sm" data-action="reset-seats" data-bay="${escapeHtml(bayId)}">Reset 0</button>
+          </div>
+
+          <div class="control-row">
+            <button class="btn btn-sm" data-action="status" data-status="QUEUED" data-bay="${escapeHtml(bayId)}">Queued</button>
+            <button class="btn btn-success btn-sm" data-action="status" data-status="BOARDING" data-bay="${escapeHtml(bayId)}">Boarding</button>
+            <button class="btn btn-warning btn-sm" data-action="status" data-status="FULL" data-bay="${escapeHtml(bayId)}">Full</button>
+            <button class="btn btn-purple btn-sm" data-action="depart" data-bay="${escapeHtml(bayId)}">Mark Departed</button>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+// Delegated Bay Events
+baysGridEl.addEventListener("change", async (e) => {
+  const bayId = e.target.dataset.bay;
+  if (!bayId) return;
+
+  if (e.target.classList.contains("bay-route-select")) {
+    await update(ref(db, dbPath(`bays/${bayId}`)), {
+      routeId: e.target.value,
+      lastUpdated: Date.now()
+    });
+  } else if (e.target.classList.contains("bay-vehicle-select")) {
+    await update(ref(db, dbPath(`bays/${bayId}`)), {
+      vehicleId: e.target.value,
+      lastUpdated: Date.now()
+    });
+  }
+});
+
+baysGridEl.addEventListener("click", async (e) => {
+  const btn = e.target.closest("button[data-action]");
+  if (!btn) return;
+  const bayId = btn.dataset.bay;
+  const action = btn.dataset.action;
+  const bay = state.bays[bayId];
+  if (!bay) return;
+
+  if (action === "inc") {
+    await setBaySeats(bayId, Number(bay.occupiedSeats ?? 0) + 1);
+  } else if (action === "dec") {
+    await setBaySeats(bayId, Number(bay.occupiedSeats ?? 0) - 1);
+  } else if (action === "reset-seats") {
+    await setBaySeats(bayId, 0);
+  } else if (action === "status") {
+    await update(ref(db, dbPath(`bays/${bayId}`)), {
+      status: btn.dataset.status,
+      departedAt: null,
+      etaMinutesAtDeparture: null,
+      lastUpdated: Date.now()
+    });
+  } else if (action === "depart") {
+    const route = state.routes[bay.routeId] || {};
+    const vehicle = state.vehicles[bay.vehicleId] || {};
+    const now = Date.now();
+    const etaMins = Number(route.etaMinutes || 60);
+
+    // 1. Mark bay as departed for commuter live arrival countdown
+    await update(ref(db, dbPath(`bays/${bayId}`)), {
+      status: "DEPARTED",
+      departedAt: now,
+      etaMinutesAtDeparture: etaMins,
+      lastUpdated: now
+    });
+
+    // 2. Append permanent trip log entry
+    await push(ref(db, dbPath("trip_logs")), {
+      departedAt: now,
+      bayId,
+      bayName: bay.name || bayId,
+      routeId: bay.routeId || "",
+      routeName: route.name || "Unknown Route",
+      vehicleId: bay.vehicleId || "",
+      vehicleLabel: `${vehicle.unitLabel || "Unknown"} (${vehicle.plateNumber || "--"})`,
+      passengers: Number(bay.occupiedSeats ?? 0),
+      capacity: Number(vehicle.capacity || 45),
+      etaMinutes: etaMins,
+      weather: `${route.weatherTempC ?? "--"}C ${route.weatherLabel || ""}`.trim(),
+      operatorEmail: auth.currentUser?.email || "admin"
+    });
+  }
+});
+
+// AI Camera Controls
+function renderAiBayOptions() {
+  const currentVal = aiBaySelect.value;
+  aiBaySelect.innerHTML = Object.entries(state.bays)
+    .map(
+      ([id, b]) =>
+        `<option value="${escapeHtml(id)}" ${id === currentVal ? "selected" : ""}>${escapeHtml(b.name || id)}</option>`
+    )
+    .join("");
+}
+
+aiStartBtn.addEventListener("click", async () => {
+  aiStartBtn.disabled = true;
+  try {
+    await aiCounter.start();
+    aiStopBtn.disabled = false;
+  } catch (err) {
+    aiStatusEl.textContent = `Camera error: ${err.message}`;
+    aiStartBtn.disabled = false;
+  }
+});
+
+aiStopBtn.addEventListener("click", () => {
+  aiCounter.stop();
+  aiStartBtn.disabled = false;
+  aiStopBtn.disabled = true;
+});
+
+// Telemetry Sync
+async function runTelemetrySync() {
+  syncTelemetryBtn.disabled = true;
+  telemetryStatusEl.textContent = "Syncing TomTom traffic and Open-Meteo weather...";
+  try {
+    const notes = await syncAllRoutesTelemetry(state.routes);
+    telemetryStatusEl.textContent = `Last sync (${formatTime(Date.now())}): ${notes.join(" | ")}`;
+  } catch (err) {
+    telemetryStatusEl.textContent = `Telemetry sync error: ${err.message}`;
+  } finally {
+    syncTelemetryBtn.disabled = false;
+  }
+}
+
+syncTelemetryBtn.addEventListener("click", runTelemetrySync);
+
+// Vehicles CRUD
+vehicleForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = document.getElementById("veh-id").value.trim().replace(/\s+/g, "_");
+  await set(ref(db, dbPath(`vehicles/${id}`)), {
+    unitLabel: document.getElementById("veh-unit").value.trim(),
+    plateNumber: document.getElementById("veh-plate").value.trim(),
+    capacity: Number(document.getElementById("veh-cap").value)
+  });
+  vehicleForm.reset();
+});
+
+function renderVehiclesTable() {
+  const entries = Object.entries(state.vehicles || {});
+  vehiclesTbody.innerHTML = entries
+    .map(
+      ([id, v]) => `
+        <tr>
+          <td>${escapeHtml(id)}</td>
+          <td>${escapeHtml(v.unitLabel)}</td>
+          <td>${escapeHtml(v.plateNumber)}</td>
+          <td>${v.capacity}</td>
+          <td><button class="btn btn-danger btn-sm" data-del-veh="${escapeHtml(id)}">Delete</button></td>
+        </tr>
+      `
+    )
+    .join("");
+}
+
+vehiclesTbody.addEventListener("click", async (e) => {
+  const id = e.target.dataset.delVeh;
+  if (!id) return;
+  if (confirm(`Delete vehicle ${id}?`)) {
+    await remove(ref(db, dbPath(`vehicles/${id}`)));
+  }
+});
+
+// Routes CRUD
+routeForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = document.getElementById("route-id").value.trim().replace(/\s+/g, "_");
+  const existing = state.routes[id] || {};
+  await update(ref(db, dbPath(`routes/${id}`)), {
+    ...existing,
+    name: document.getElementById("route-name").value.trim(),
+    originLat: Number(document.getElementById("route-olat").value),
+    originLng: Number(document.getElementById("route-olng").value),
+    destLat: Number(document.getElementById("route-dlat").value),
+    destLng: Number(document.getElementById("route-dlng").value)
+  });
+  routeForm.reset();
+});
+
+function renderRoutesTable() {
+  const entries = Object.entries(state.routes || {});
+  routesTbody.innerHTML = entries
+    .map(
+      ([id, r]) => `
+        <tr>
+          <td>${escapeHtml(id)}</td>
+          <td>${escapeHtml(r.name)}</td>
+          <td>${r.etaMinutes ?? "--"}m</td>
+          <td>${r.weatherTempC ?? "--"}&deg;C</td>
+          <td><button class="btn btn-danger btn-sm" data-del-route="${escapeHtml(id)}">Delete</button></td>
+        </tr>
+      `
+    )
+    .join("");
+}
+
+routesTbody.addEventListener("click", async (e) => {
+  const id = e.target.dataset.delRoute;
+  if (!id) return;
+  if (confirm(`Delete route ${id}?`)) {
+    await remove(ref(db, dbPath(`routes/${id}`)));
+  }
+});
+
+// Trip Logs Table & CSV Export
+function renderLogsTable() {
+  const entries = Object.values(state.trip_logs || {}).sort(
+    (a, b) => (b.departedAt || 0) - (a.departedAt || 0)
+  );
+
+  if (!entries.length) {
+    logsTbody.innerHTML = `<tr><td colspan="7" class="hint-text">No trip logs recorded yet.</td></tr>`;
+    return;
+  }
+
+  logsTbody.innerHTML = entries
+    .map(
+      (log) => `
+        <tr>
+          <td>${new Date(log.departedAt).toLocaleString()}</td>
+          <td>${escapeHtml(log.bayName)}</td>
+          <td>${escapeHtml(log.routeName)}</td>
+          <td>${escapeHtml(log.vehicleLabel)}</td>
+          <td>${log.passengers} / ${log.capacity}</td>
+          <td>${log.etaMinutes}</td>
+          <td>${escapeHtml(log.weather)}</td>
+        </tr>
+      `
+    )
+    .join("");
+}
+
+exportCsvBtn.addEventListener("click", () => {
+  const entries = Object.values(state.trip_logs || {}).sort(
+    (a, b) => (b.departedAt || 0) - (a.departedAt || 0)
+  );
+  if (!entries.length) {
+    alert("No trip logs to export yet.");
+    return;
+  }
+
+  const headers = [
+    "Departed At",
+    "Bay",
+    "Route",
+    "Vehicle",
+    "Passengers",
+    "Capacity",
+    "ETA Minutes",
+    "Weather",
+    "Operator"
+  ];
+  const rows = entries.map((l) => [
+    new Date(l.departedAt).toISOString(),
+    l.bayName,
+    l.routeName,
+    l.vehicleLabel,
+    l.passengers,
+    l.capacity,
+    l.etaMinutes,
+    l.weather,
+    l.operatorEmail
+  ]);
+
+  const csv = [headers, ...rows]
+    .map((r) => r.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(","))
+    .join("\n");
+
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `arriversed-trip-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+});

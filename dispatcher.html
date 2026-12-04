@@ -383,11 +383,137 @@
           <section class="section">
             <div class="section-header">
               <div>
-                <h2 class="ops-heading">Dispatch Log</h2>
-                <span class="hint-text">Recorded departures, manual entries, and CSV export</span>
+                <h2 class="ops-heading">Dispatch Log &amp; Analytics</h2>
+                <span class="hint-text">Live passenger trends, route breakdown, manual entries, and CSV export</span>
               </div>
-              <button id="export-csv-btn" type="button" class="btn btn-success btn-sm">Download CSV</button>
+              <div class="log-header-actions">
+                <label class="log-period-wrap" for="log-period-filter">
+                  <span class="hint-text">Period:</span>
+                  <select id="log-period-filter">
+                    <option value="today">Today</option>
+                    <option value="yesterday">Yesterday</option>
+                    <option value="week" selected>Last 7 Days</option>
+                    <option value="month">This Month</option>
+                    <option value="all">All Time</option>
+                  </select>
+                </label>
+                <button id="export-csv-btn" type="button" class="btn btn-success btn-sm">Download CSV</button>
+              </div>
             </div>
+
+            <!-- Interactive Graphical Summary Workspace -->
+            <div class="log-analytics-grid">
+              <!-- Left: Multi-Mode Bar + Trend Curve Chart -->
+              <div class="card log-chart-card">
+                <div class="log-card-head">
+                  <div>
+                    <h3>Passenger &amp; Dispatch Summary</h3>
+                    <span class="hint-text" id="log-chart-subtitle">Passengers boarded vs open seats across the last 7 days</span>
+                  </div>
+                  <div class="log-mode-tabs" role="tablist" aria-label="Chart view mode">
+                    <button type="button" class="log-mode-btn active" data-log-chart-mode="passengers">Passengers</button>
+                    <button type="button" class="log-mode-btn" data-log-chart-mode="routes">Route Mix</button>
+                    <button type="button" class="log-mode-btn" data-log-chart-mode="hours">Peak Hours</button>
+                  </div>
+                </div>
+
+                <div class="log-chart-wrapper" id="logChartBox">
+                  <svg class="log-chart-svg" id="logChartSvg" viewBox="0 0 760 320" preserveAspectRatio="xMidYMid meet">
+                    <defs>
+                      <linearGradient id="logBarBlue" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.95"/>
+                        <stop offset="100%" stop-color="#2563eb" stop-opacity="0.72"/>
+                      </linearGradient>
+                      <linearGradient id="logBarAmber" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.92"/>
+                        <stop offset="100%" stop-color="#b45309" stop-opacity="0.68"/>
+                      </linearGradient>
+                      <linearGradient id="logBarGreen" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="#10b981" stop-opacity="0.95"/>
+                        <stop offset="100%" stop-color="#047857" stop-opacity="0.72"/>
+                      </linearGradient>
+                      <linearGradient id="logAreaGlow" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.22"/>
+                        <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.0"/>
+                      </linearGradient>
+                    </defs>
+
+                    <g id="logGridGroup"></g>
+                    <rect id="logHoverBand" class="log-hover-band" x="0" y="24" width="0" height="238" style="display:none;"/>
+                    <path id="logTrendArea" d="" fill="url(#logAreaGlow)"/>
+                    <g id="logBarsGroup"></g>
+                    <path id="logTrendLine" d="" fill="none" stroke="#93c5fd" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+                    <g id="logDotsGroup"></g>
+                    <g id="logXAxisGroup"></g>
+                  </svg>
+
+                  <div class="log-chart-tooltip" id="logChartTooltip" style="display: none;">
+                    <strong id="logTtTitle">--</strong>
+                    <div class="log-tt-rows" id="logTtRows"></div>
+                  </div>
+                </div>
+
+                <div class="log-chart-footer">
+                  <div class="log-legend" id="logChartLegend"></div>
+                  <div class="log-mini-metrics">
+                    <span>Peak: <strong class="mono" id="logPeakStat">--</strong></span>
+                    <span>Avg / Trip: <strong class="mono" id="logAvgStat">0 pax</strong></span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Right: Interactive Donut Chart + Load Factor Strip -->
+              <div class="card log-side-card">
+                <div class="log-card-head">
+                  <div>
+                    <h3>Share Breakdown</h3>
+                    <span class="hint-text" id="log-donut-note">Selected period mix (hover slices)</span>
+                  </div>
+                  <div class="log-donut-tabs" role="tablist" aria-label="Donut metric">
+                    <button type="button" class="log-donut-btn active" data-log-donut-mode="route">Route</button>
+                    <button type="button" class="log-donut-btn" data-log-donut-mode="bay">Bay</button>
+                    <button type="button" class="log-donut-btn" data-log-donut-mode="bus">Bus</button>
+                  </div>
+                </div>
+
+                <div class="log-donut-stage">
+                  <div class="log-donut-svg-wrap">
+                    <svg class="log-donut-svg" viewBox="0 0 180 180" role="img" aria-label="Passenger distribution donut chart">
+                      <circle class="log-donut-track" cx="90" cy="90" r="64" fill="none" stroke-width="20"></circle>
+                      <g id="logDonutSlicesGroup" transform="rotate(-90 90 90)"></g>
+                    </svg>
+                    <div class="log-donut-center">
+                      <span class="log-donut-center-label" id="logDonutCenterLabel">Total Pax</span>
+                      <strong class="log-donut-center-val mono" id="logDonutCenterVal">0</strong>
+                      <span class="log-donut-center-sub" id="logDonutCenterSub">0 trips</span>
+                    </div>
+                  </div>
+
+                  <div class="log-donut-legend" id="logDonutLegendList"></div>
+                </div>
+
+                <div class="log-util-strip">
+                  <div class="log-util-head">
+                    <span>Seat Utilization</span>
+                    <strong class="mono" id="logUtilRate">0%</strong>
+                  </div>
+                  <div class="log-util-track">
+                    <div class="log-util-fill" id="logUtilBar" style="width: 0%;"></div>
+                  </div>
+                  <div class="log-util-rows">
+                    <div class="log-util-row">
+                      <span class="hint-text">Average Highway ETA</span>
+                      <span class="mono" id="logUtilEta">-- min</span>
+                    </div>
+                    <div class="log-util-row">
+                      <span class="hint-text">High-Load Trips (85%+)</span>
+                      <span class="mono" id="logUtilFull">0 of 0</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div class="card" style="margin-bottom: 14px;">
               <h3 id="log-form-title" style="margin-bottom: 10px;">Add Trip Log (manual entry)</h3>
               <form id="log-form">

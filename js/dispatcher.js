@@ -359,6 +359,13 @@ function attachListeners() {
     state.serviceAlert = snap.val();
     renderAlertStatus();
   });
+
+  onValue(ref(db, dbPath("trip_logs")), (snap) => {
+    state.trip_logs = snap.val() || {};
+    renderLogsTable();
+    renderKpis();
+    renderLogAnalytics();
+  });
 }
 
 function renderKpis() {
@@ -1459,3 +1466,659 @@ exportCsvBtn.addEventListener("click", () => {
   a.click();
   URL.revokeObjectURL(url);
 });
+
+/* =========================================================
+   Dispatch Log Interactive Summary Charts (Bar + Trend + Donut)
+   ========================================================= */
+const LOG_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const LOG_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const LOG_PALETTE = ["#38bdf8", "#10b981", "#f59e0b", "#a78bfa", "#f472b6", "#94a3b8"];
+
+const LOG_SVG_W = 760;
+const LOG_CHART_LEFT = 54;
+const LOG_CHART_RIGHT = 736;
+const LOG_CHART_TOP = 24;
+const LOG_CHART_BOTTOM = 262;
+const LOG_CHART_W = LOG_CHART_RIGHT - LOG_CHART_LEFT;
+const LOG_CHART_H = LOG_CHART_BOTTOM - LOG_CHART_TOP;
+const LOG_DONUT_R = 64;
+const LOG_DONUT_CIRC = 2 * Math.PI * LOG_DONUT_R;
+
+let logChartMode = "passengers";
+let logDonutMode = "route";
+let logChartBuckets = [];
+let logChartSlotW = 0;
+let logDonutSlices = [];
+let logDonutDefault = { label: "Total Pax", val: "0", sub: "0 trips" };
+
+const logPeriodSelect = $("log-period-filter");
+const logChartBox = $("logChartBox");
+const logChartSvg = $("logChartSvg");
+const logChartTooltip = $("logChartTooltip");
+const logHoverBand = $("logHoverBand");
+
+function logStartOfDay(d) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+function logDateKey(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function logShortMonthDay(d) {
+  return `${LOG_MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
+
+function isNorthboundTrip(log) {
+  const rid = String(log.routeId || "").toLowerCase();
+  const rname = String(log.routeName || "").toLowerCase();
+  return rid === "batangas_to_calamba" || rname.startsWith("batangas");
+}
+
+function getLogsInPeriod(period) {
+  const logs = Object.values(state.trip_logs || {});
+  const now = new Date();
+  const todayStart = logStartOfDay(now).getTime();
+  const msPerDay = 86400000;
+  const yesterdayStart = todayStart - msPerDay;
+  const last7Start = todayStart - 6 * msPerDay;
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
+  return logs.filter((l) => {
+    const ts = Number(l.departedAt || 0);
+    if (period === "all") return true;
+    if (!ts) return false;
+    if (period === "today") return ts >= todayStart;
+    if (period === "yesterday") return ts >= yesterdayStart && ts < todayStart;
+    if (period === "week") return ts >= last7Start;
+    if (period === "month") return ts >= monthStart;
+    return true;
+  });
+}
+
+function computeNiceAxisMax(rawMax, floorVal = 4) {
+  const steps = 4;
+  const target = Math.max(rawMax, floorVal);
+  const rough = target / steps;
+  const niceSteps = [1, 2, 5, 10, 15, 20, 25, 40, 50, 75, 100, 150, 200, 250, 500];
+  const step = niceSteps.find((s) => s >= rough) || Math.ceil(rough / 50) * 50;
+  return step * steps;
+}
+
+function buildSmoothCurve(pts) {
+  if (!pts || pts.length === 0) return "";
+  if (pts.length === 1) return `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
+  let d = `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+    const cp1x = p1.x + (p2.x - p0.x) / 6;
+    const cp1y = Math.min(LOG_CHART_BOTTOM, Math.max(LOG_CHART_TOP, p1.y + (p2.y - p0.y) / 6));
+    const cp2x = p2.x - (p3.x - p1.x) / 6;
+    const cp2y = Math.min(LOG_CHART_BOTTOM, Math.max(LOG_CHART_TOP, p2.y - (p3.y - p1.y) / 6));
+    d += ` C${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${p2.x.toFixed(1)},${p2.y.toFixed(1)}`;
+  }
+  return d;
+}
+
+function buildLogChartBuckets(period, logs) {
+  const now = new Date();
+  const todayStart = logStartOfDay(now);
+
+  const makeBucket = (label, subLabel, fullTitle) => ({
+    label,
+    subLabel,
+    fullTitle,
+    pax: 0,
+    cap: 0,
+    empty: 0,
+    trips: 0,
+    southTrips: 0,
+    northTrips: 0,
+    southPax: 0,
+    northPax: 0
+  });
+
+  const addLog = (b, l) => {
+    const pax = Math.max(0, Number(l.passengers || 0));
+    const cap = Math.max(pax, Number(l.capacity || 45));
+    b.pax += pax;
+    b.cap += cap;
+    b.empty += Math.max(0, cap - pax);
+    b.trips += 1;
+    if (isNorthboundTrip(l)) {
+      b.northTrips += 1;
+      b.northPax += pax;
+    } else {
+      b.southTrips += 1;
+      b.southPax += pax;
+    }
+  };
+
+  if (logChartMode === "hours" || period === "today" || period === "yesterday") {
+    const labels = ["12AM", "3AM", "6AM", "9AM", "12PM", "3PM", "6PM", "9PM"];
+    const ranges = [
+      "12:00 AM - 2:59 AM", "3:00 AM - 5:59 AM", "6:00 AM - 8:59 AM", "9:00 AM - 11:59 AM",
+      "12:00 PM - 2:59 PM", "3:00 PM - 5:59 PM", "6:00 PM - 8:59 PM", "9:00 PM - 11:59 PM"
+    ];
+    const buckets = labels.map((lbl, i) => makeBucket(lbl, "", ranges[i]));
+    logs.forEach((l) => {
+      const d = new Date(Number(l.departedAt || Date.now()));
+      const idx = Math.min(7, Math.max(0, Math.floor(d.getHours() / 3)));
+      addLog(buckets[idx], l);
+    });
+    return {
+      buckets,
+      subtitle:
+        logChartMode === "hours"
+          ? "Passenger demand across 3-hour departure windows"
+          : `${logChartMode === "passengers" ? "Passengers boarded vs open seats" : "Southbound vs Northbound departures"} by 3-hour window`
+    };
+  }
+
+  if (period === "week") {
+    const buckets = [];
+    const keyMap = {};
+    for (let offset = 6; offset >= 0; offset--) {
+      const d = new Date(todayStart.getTime() - offset * 86400000);
+      keyMap[logDateKey(d)] = buckets.length;
+      buckets.push(
+        makeBucket(
+          offset === 0 ? "Today" : LOG_DAYS[d.getDay()],
+          logShortMonthDay(d),
+          `${LOG_DAYS[d.getDay()]}, ${logShortMonthDay(d)}, ${d.getFullYear()}`
+        )
+      );
+    }
+    logs.forEach((l) => {
+      const idx = keyMap[logDateKey(new Date(Number(l.departedAt || Date.now())))];
+      if (idx !== undefined) addLog(buckets[idx], l);
+    });
+    return {
+      buckets,
+      subtitle: `${logChartMode === "passengers" ? "Passengers boarded vs open seats" : "Southbound vs Northbound trips"} (${buckets[0].subLabel} to ${buckets[6].subLabel})`
+    };
+  }
+
+  if (period === "month") {
+    const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    const ranges = [[1, 5], [6, 10], [11, 15], [16, 20], [21, 25], [26, daysInMonth]];
+    const mShort = LOG_MONTHS[now.getMonth()];
+    const buckets = ranges.map(([s, e]) =>
+      makeBucket(`${mShort} ${s}-${e}`, "", `${mShort} ${s} - ${mShort} ${e}, ${now.getFullYear()}`)
+    );
+    logs.forEach((l) => {
+      const d = new Date(Number(l.departedAt || Date.now()));
+      const idx = Math.min(5, Math.floor((d.getDate() - 1) / 5));
+      addLog(buckets[idx], l);
+    });
+    return {
+      buckets,
+      subtitle: `${logChartMode === "passengers" ? "Passengers boarded vs open seats" : "Route dispatch mix"} across ${mShort} ${now.getFullYear()}`
+    };
+  }
+
+  let earliestMs = todayStart.getTime() - 6 * 86400000;
+  logs.forEach((l) => {
+    const ts = Number(l.departedAt || 0);
+    if (ts > 0 && ts < earliestMs) earliestMs = logStartOfDay(new Date(ts)).getTime();
+  });
+  const endMs = todayStart.getTime() + 86400000 - 1;
+  const bucketCount = 7;
+  const span = Math.max(86400000, endMs - earliestMs + 1) / bucketCount;
+  const buckets = [];
+  for (let i = 0; i < bucketCount; i++) {
+    const bStart = new Date(earliestMs + i * span);
+    const bEnd = new Date(Math.min(endMs, earliestMs + (i + 1) * span - 1));
+    buckets.push(
+      makeBucket(
+        logShortMonthDay(bStart),
+        i === bucketCount - 1 ? "Today" : "",
+        `${logShortMonthDay(bStart)} - ${logShortMonthDay(bEnd)}, ${bEnd.getFullYear()}`
+      )
+    );
+  }
+  logs.forEach((l) => {
+    const ts = Number(l.departedAt || Date.now());
+    const idx = Math.min(bucketCount - 1, Math.max(0, Math.floor((ts - earliestMs) / span)));
+    addLog(buckets[idx], l);
+  });
+  return {
+    buckets,
+    subtitle: `${logChartMode === "passengers" ? "All-time passengers vs open seats" : "All-time route dispatch mix"} (${logShortMonthDay(new Date(earliestMs))} - ${logShortMonthDay(now)})`
+  };
+}
+
+function renderMainLogChart(period, logs) {
+  if (!logChartSvg) return;
+  const { buckets, subtitle } = buildLogChartBuckets(period, logs);
+  logChartBuckets = buckets;
+  if ($("log-chart-subtitle")) $("log-chart-subtitle").textContent = subtitle;
+
+  let rawMax = 0;
+  buckets.forEach((b) => {
+    if (logChartMode === "passengers") rawMax = Math.max(rawMax, b.pax, b.empty);
+    else if (logChartMode === "routes") rawMax = Math.max(rawMax, b.trips);
+    else rawMax = Math.max(rawMax, b.pax);
+  });
+  const maxVal = computeNiceAxisMax(rawMax, logChartMode === "routes" ? 4 : 40);
+
+  const legendEl = $("logChartLegend");
+  if (legendEl) {
+    if (logChartMode === "passengers") {
+      legendEl.innerHTML = `
+        <span class="log-legend-item"><span class="log-legend-dot" style="background:#38bdf8;"></span> Passengers</span>
+        <span class="log-legend-item"><span class="log-legend-dot" style="background:#f59e0b;"></span> Open Seats</span>
+        <span class="log-legend-item"><span class="log-legend-line"></span> Passenger Trend</span>
+      `;
+    } else if (logChartMode === "routes") {
+      legendEl.innerHTML = `
+        <span class="log-legend-item"><span class="log-legend-dot" style="background:#38bdf8;"></span> Southbound</span>
+        <span class="log-legend-item"><span class="log-legend-dot" style="background:#10b981;"></span> Northbound</span>
+        <span class="log-legend-item"><span class="log-legend-line"></span> Total Trips</span>
+      `;
+    } else {
+      legendEl.innerHTML = `
+        <span class="log-legend-item"><span class="log-legend-dot" style="background:#10b981;"></span> Passengers per 3-Hr Window</span>
+        <span class="log-legend-item"><span class="log-legend-line"></span> Demand Curve</span>
+      `;
+    }
+  }
+
+  let peakVal = 0;
+  let peakLbl = "--";
+  let sumPax = 0;
+  let sumTrips = 0;
+  buckets.forEach((b) => {
+    sumPax += b.pax;
+    sumTrips += b.trips;
+    const metric = logChartMode === "routes" ? b.trips : b.pax;
+    if (metric > peakVal) {
+      peakVal = metric;
+      peakLbl = b.label;
+    }
+  });
+
+  if ($("logPeakStat")) {
+    $("logPeakStat").textContent =
+      peakVal > 0
+        ? logChartMode === "routes"
+          ? `${peakVal} trip${peakVal === 1 ? "" : "s"} (${peakLbl})`
+          : `${peakVal} pax (${peakLbl})`
+        : "--";
+  }
+  if ($("logAvgStat")) {
+    const avgPax = sumTrips > 0 ? Math.round(sumPax / sumTrips) : 0;
+    $("logAvgStat").textContent = `${avgPax} pax`;
+  }
+
+  let gridHtml = "";
+  for (let i = 0; i <= 4; i++) {
+    const ratio = i / 4;
+    const y = (LOG_CHART_BOTTOM - ratio * LOG_CHART_H).toFixed(1);
+    const val = Math.round(ratio * maxVal);
+    gridHtml += `
+      <line x1="${LOG_CHART_LEFT}" y1="${y}" x2="${LOG_CHART_RIGHT}" y2="${y}" class="${i === 0 ? "log-axis-baseline" : "log-grid-line"}"/>
+      <text x="${LOG_CHART_LEFT - 10}" y="${Number(y) + 4}" class="log-axis-y">${val}</text>
+    `;
+  }
+  $("logGridGroup").innerHTML = gridHtml;
+
+  const count = buckets.length;
+  const slotW = LOG_CHART_W / Math.max(1, count);
+  logChartSlotW = slotW;
+
+  let barsHtml = "";
+  let xHtml = "";
+  let dotsHtml = "";
+  const trendPts = [];
+
+  buckets.forEach((b, i) => {
+    const cx = LOG_CHART_LEFT + slotW * (i + 0.5);
+
+    if (logChartMode === "passengers") {
+      const barW = Math.min(26, Math.max(10, slotW * 0.32));
+      const gap = 4;
+      const hPax = Math.max(b.pax > 0 ? 3 : 0, (b.pax / maxVal) * LOG_CHART_H);
+      const hEmp = Math.max(b.empty > 0 ? 3 : 0, (b.empty / maxVal) * LOG_CHART_H);
+      const xPax = cx - barW - gap / 2;
+      const xEmp = cx + gap / 2;
+
+      if (hPax > 0) {
+        barsHtml += `<rect x="${xPax.toFixed(1)}" y="${(LOG_CHART_BOTTOM - hPax).toFixed(1)}" width="${barW.toFixed(1)}" height="${hPax.toFixed(1)}" rx="4" fill="url(#logBarBlue)"/>`;
+      }
+      if (hEmp > 0) {
+        barsHtml += `<rect x="${xEmp.toFixed(1)}" y="${(LOG_CHART_BOTTOM - hEmp).toFixed(1)}" width="${barW.toFixed(1)}" height="${hEmp.toFixed(1)}" rx="4" fill="url(#logBarAmber)"/>`;
+      }
+      trendPts.push({ x: cx, y: LOG_CHART_BOTTOM - (b.pax / maxVal) * LOG_CHART_H });
+    } else if (logChartMode === "routes") {
+      const barW = Math.min(36, Math.max(14, slotW * 0.44));
+      const hSouth = (b.southTrips / maxVal) * LOG_CHART_H;
+      const hNorth = (b.northTrips / maxVal) * LOG_CHART_H;
+      const xBar = cx - barW / 2;
+      const ySouth = LOG_CHART_BOTTOM - hSouth;
+      const yNorth = ySouth - hNorth;
+
+      if (hSouth > 0) {
+        barsHtml += `<rect x="${xBar.toFixed(1)}" y="${ySouth.toFixed(1)}" width="${barW.toFixed(1)}" height="${hSouth.toFixed(1)}" rx="3" fill="url(#logBarBlue)"/>`;
+      }
+      if (hNorth > 0) {
+        barsHtml += `<rect x="${xBar.toFixed(1)}" y="${yNorth.toFixed(1)}" width="${barW.toFixed(1)}" height="${hNorth.toFixed(1)}" rx="3" fill="url(#logBarGreen)"/>`;
+      }
+      trendPts.push({ x: cx, y: LOG_CHART_BOTTOM - (b.trips / maxVal) * LOG_CHART_H });
+    } else {
+      const barW = Math.min(34, Math.max(14, slotW * 0.44));
+      const hPax = Math.max(b.pax > 0 ? 3 : 0, (b.pax / maxVal) * LOG_CHART_H);
+      const xBar = cx - barW / 2;
+      if (hPax > 0) {
+        barsHtml += `<rect x="${xBar.toFixed(1)}" y="${(LOG_CHART_BOTTOM - hPax).toFixed(1)}" width="${barW.toFixed(1)}" height="${hPax.toFixed(1)}" rx="4" fill="url(#logBarGreen)"/>`;
+      }
+      trendPts.push({ x: cx, y: LOG_CHART_BOTTOM - (b.pax / maxVal) * LOG_CHART_H });
+    }
+
+    const pt = trendPts[i];
+    dotsHtml += `<circle class="log-chart-dot" data-idx="${i}" cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="3.6"/>`;
+    xHtml += `<text x="${cx.toFixed(1)}" y="${LOG_CHART_BOTTOM + 20}" class="log-axis-x">${escapeHtml(b.label)}</text>`;
+    if (b.subLabel) {
+      xHtml += `<text x="${cx.toFixed(1)}" y="${LOG_CHART_BOTTOM + 35}" class="log-axis-x-sub">${escapeHtml(b.subLabel)}</text>`;
+    }
+  });
+
+  const linePath = buildSmoothCurve(trendPts);
+  const areaPath =
+    trendPts.length > 1
+      ? `${linePath} L${trendPts[trendPts.length - 1].x.toFixed(1)},${LOG_CHART_BOTTOM} L${trendPts[0].x.toFixed(1)},${LOG_CHART_BOTTOM} Z`
+      : "";
+
+  $("logBarsGroup").innerHTML = barsHtml;
+  $("logTrendLine").setAttribute("d", linePath);
+  $("logTrendArea").setAttribute("d", areaPath);
+  $("logDotsGroup").innerHTML = dotsHtml;
+  $("logXAxisGroup").innerHTML = xHtml;
+  clearLogChartHover();
+}
+
+function logClientToSvgX(clientX, clientY) {
+  const ctm = logChartSvg.getScreenCTM();
+  if (!ctm) {
+    const rect = logChartSvg.getBoundingClientRect();
+    return ((clientX - rect.left) / Math.max(1, rect.width)) * LOG_SVG_W;
+  }
+  const pt = logChartSvg.createSVGPoint();
+  pt.x = clientX;
+  pt.y = clientY;
+  return pt.matrixTransform(ctm.inverse()).x;
+}
+
+function logSvgToBox(svgX, svgY) {
+  const ctm = logChartSvg.getScreenCTM();
+  const wrapRect = logChartBox.getBoundingClientRect();
+  if (!ctm) return { x: (svgX / LOG_SVG_W) * wrapRect.width, y: 12 };
+  const pt = logChartSvg.createSVGPoint();
+  pt.x = svgX;
+  pt.y = svgY;
+  const scr = pt.matrixTransform(ctm);
+  return { x: scr.x - wrapRect.left, y: scr.y - wrapRect.top };
+}
+
+function clearLogChartHover() {
+  if (logHoverBand) logHoverBand.style.display = "none";
+  if (logChartTooltip) logChartTooltip.style.display = "none";
+  document.querySelectorAll("#logDotsGroup .log-chart-dot").forEach((d) => d.setAttribute("r", "3.6"));
+}
+
+function handleLogChartPointer(clientX, clientY) {
+  const count = logChartBuckets.length;
+  if (!count || !logChartBox || !logChartTooltip || !logHoverBand) return;
+
+  const svgX = logClientToSvgX(clientX, clientY);
+  const clampedX = Math.max(LOG_CHART_LEFT, Math.min(svgX, LOG_CHART_RIGHT - 0.1));
+  const idx = Math.min(count - 1, Math.max(0, Math.floor((clampedX - LOG_CHART_LEFT) / logChartSlotW)));
+  const b = logChartBuckets[idx];
+  if (!b) return;
+
+  const bandX = LOG_CHART_LEFT + idx * logChartSlotW;
+  const cx = bandX + logChartSlotW / 2;
+  logHoverBand.setAttribute("x", bandX.toFixed(1));
+  logHoverBand.setAttribute("width", logChartSlotW.toFixed(1));
+  logHoverBand.style.display = "block";
+
+  document.querySelectorAll("#logDotsGroup .log-chart-dot").forEach((d) => {
+    d.setAttribute("r", Number(d.dataset.idx) === idx ? "5.8" : "3.6");
+  });
+
+  const loadPct = b.cap > 0 ? Math.round((b.pax / b.cap) * 100) : 0;
+  $("logTtTitle").textContent = b.fullTitle;
+  $("logTtRows").innerHTML = `
+    <div><span style="color:#38bdf8;">Passengers:</span> <strong>${b.pax}</strong> &bull; <span style="color:#fbbf24;">Open:</span> <strong>${b.empty}</strong> (${loadPct}%)</div>
+    <div>Southbound: <strong>${b.southTrips}</strong> (${b.southPax} pax) &bull; Northbound: <strong>${b.northTrips}</strong> (${b.northPax} pax)</div>
+    <div class="log-tt-sub">Total Departures: ${b.trips} trip${b.trips === 1 ? "" : "s"}</div>
+  `;
+
+  logChartTooltip.style.display = "block";
+  const pos = logSvgToBox(cx, LOG_CHART_TOP + 12);
+  const halfW = (logChartTooltip.offsetWidth || 180) / 2;
+  const safeLeft = Math.min(
+    Math.max(pos.x, halfW + 8),
+    Math.max(halfW + 8, logChartBox.clientWidth - halfW - 8)
+  );
+  logChartTooltip.style.left = `${safeLeft}px`;
+  logChartTooltip.style.top = "8px";
+}
+
+function setLogDonutCenter(label, val, sub) {
+  if ($("logDonutCenterLabel")) $("logDonutCenterLabel").textContent = label;
+  if ($("logDonutCenterVal")) $("logDonutCenterVal").textContent = val;
+  if ($("logDonutCenterSub")) $("logDonutCenterSub").textContent = sub;
+}
+
+function highlightLogDonut(index) {
+  document.querySelectorAll("#logDonutSlicesGroup .log-donut-slice").forEach((el) => {
+    const isHit = Number(el.dataset.idx) === index;
+    el.style.strokeWidth = isHit ? "24" : "20";
+    el.style.opacity = index === -1 || isHit ? "1" : "0.4";
+  });
+  document.querySelectorAll("#logDonutLegendList .log-donut-legend-row").forEach((el) => {
+    el.classList.toggle("highlighted", Number(el.dataset.idx) === index);
+  });
+
+  if (index >= 0 && logDonutSlices[index]) {
+    const s = logDonutSlices[index];
+    setLogDonutCenter(s.label, `${s.value} pax`, `${s.pct}% · ${s.trips} trip${s.trips === 1 ? "" : "s"}`);
+  } else {
+    setLogDonutCenter(logDonutDefault.label, logDonutDefault.val, logDonutDefault.sub);
+  }
+}
+
+function renderLogDonut(period, logs) {
+  const slicesGroup = $("logDonutSlicesGroup");
+  const legendEl = $("logDonutLegendList");
+  if (!slicesGroup || !legendEl) return;
+
+  const periodText = logPeriodSelect?.selectedOptions[0]?.textContent || "Selected Period";
+  if ($("log-donut-note")) $("log-donut-note").textContent = `${periodText} share (hover slices)`;
+
+  let totalPax = 0;
+  let totalCap = 0;
+  let etaSum = 0;
+  let etaCnt = 0;
+  let highLoadTrips = 0;
+  const groups = new Map();
+
+  logs.forEach((l) => {
+    const pax = Math.max(0, Number(l.passengers || 0));
+    const cap = Math.max(pax, Number(l.capacity || 45));
+    const eta = Number(l.etaMinutes);
+    totalPax += pax;
+    totalCap += cap;
+    if (Number.isFinite(eta) && eta > 0) {
+      etaSum += eta;
+      etaCnt += 1;
+    }
+    if (cap > 0 && pax / cap >= 0.85) highLoadTrips += 1;
+
+    let key = "Unassigned";
+    if (logDonutMode === "route") {
+      key = l.routeName || "Unassigned Route";
+    } else if (logDonutMode === "bay") {
+      key = l.bayName || "Unassigned Bay";
+    } else {
+      key = String(l.vehicleLabel || "Unknown Bus").split("(")[0].trim() || "Unknown Bus";
+    }
+
+    const cur = groups.get(key) || { label: key, value: 0, trips: 0 };
+    cur.value += pax;
+    cur.trips += 1;
+    groups.set(key, cur);
+  });
+
+  const utilPct = totalCap > 0 ? Math.round((totalPax / totalCap) * 100) : 0;
+  if ($("logUtilRate")) $("logUtilRate").textContent = `${utilPct}%`;
+  if ($("logUtilBar")) $("logUtilBar").style.width = `${utilPct}%`;
+  if ($("logUtilEta")) $("logUtilEta").textContent = etaCnt > 0 ? `${Math.round(etaSum / etaCnt)} min` : "-- min";
+  if ($("logUtilFull")) $("logUtilFull").textContent = `${highLoadTrips} of ${logs.length}`;
+
+  let sorted = [...groups.values()].sort((a, b) => b.value - a.value);
+  if (sorted.length > 5) {
+    const top = sorted.slice(0, 4);
+    const rest = sorted.slice(4).reduce(
+      (acc, item) => ({ label: "Others", value: acc.value + item.value, trips: acc.trips + item.trips }),
+      { label: "Others", value: 0, trips: 0 }
+    );
+    sorted = [...top, rest];
+  }
+
+  const sliceSum = sorted.reduce((acc, s) => acc + s.value, 0);
+  logDonutSlices = sorted.map((s, idx) => ({
+    ...s,
+    color:
+      logDonutMode === "route" && s.label.toLowerCase().startsWith("batangas")
+        ? "#10b981"
+        : logDonutMode === "route" && s.label.toLowerCase().startsWith("calamba")
+        ? "#38bdf8"
+        : LOG_PALETTE[idx % LOG_PALETTE.length],
+    pct: sliceSum > 0 ? Math.round((s.value / sliceSum) * 100) : 0
+  }));
+
+  logDonutDefault = {
+    label: "Total Pax",
+    val: String(totalPax),
+    sub: `${logs.length} trip${logs.length === 1 ? "" : "s"}`
+  };
+
+  let offset = 0;
+  let svgHtml = "";
+  if (sliceSum > 0) {
+    logDonutSlices.forEach((s, idx) => {
+      if (s.value <= 0) return;
+      const frac = s.value / sliceSum;
+      const len = frac * LOG_DONUT_CIRC;
+      const gap = frac < 0.999 ? 2.5 : 0;
+      const drawLen = Math.max(2, len - gap);
+      svgHtml += `
+        <circle
+          class="log-donut-slice"
+          data-idx="${idx}"
+          cx="90"
+          cy="90"
+          r="${LOG_DONUT_R}"
+          fill="none"
+          stroke="${s.color}"
+          stroke-width="20"
+          stroke-dasharray="${drawLen.toFixed(2)} ${(LOG_DONUT_CIRC - drawLen).toFixed(2)}"
+          stroke-dashoffset="${(-offset).toFixed(2)}"
+        ></circle>
+      `;
+      offset += len;
+    });
+  }
+  slicesGroup.innerHTML = svgHtml;
+
+  legendEl.innerHTML =
+    logDonutSlices
+      .map(
+        (s, idx) => `
+          <div class="log-donut-legend-row" data-idx="${idx}">
+            <span class="log-donut-legend-left">
+              <span class="log-legend-dot" style="background:${s.color};"></span>
+              <span class="log-donut-name">${escapeHtml(s.label)}</span>
+            </span>
+            <span class="log-donut-legend-right mono">
+              <strong>${s.value}</strong>
+              <span class="log-donut-pct">${s.pct}%</span>
+            </span>
+          </div>
+        `
+      )
+      .join("") || `<div class="hint-text">No trips recorded in this period.</div>`;
+
+  slicesGroup.querySelectorAll(".log-donut-slice").forEach((el) => {
+    const idx = Number(el.dataset.idx);
+    el.addEventListener("mouseenter", () => highlightLogDonut(idx));
+    el.addEventListener("mouseleave", () => highlightLogDonut(-1));
+    el.addEventListener("click", () => highlightLogDonut(idx));
+  });
+
+  legendEl.querySelectorAll(".log-donut-legend-row").forEach((el) => {
+    const idx = Number(el.dataset.idx);
+    el.addEventListener("mouseenter", () => highlightLogDonut(idx));
+    el.addEventListener("mouseleave", () => highlightLogDonut(-1));
+    el.addEventListener("click", () => highlightLogDonut(idx));
+  });
+
+  highlightLogDonut(-1);
+}
+
+function renderLogAnalytics() {
+  const period = logPeriodSelect?.value || "week";
+  const logs = getLogsInPeriod(period);
+  renderMainLogChart(period, logs);
+  renderLogDonut(period, logs);
+}
+
+if (logPeriodSelect) {
+  logPeriodSelect.addEventListener("change", renderLogAnalytics);
+}
+
+document.querySelectorAll("[data-log-chart-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    logChartMode = btn.dataset.logChartMode;
+    document.querySelectorAll("[data-log-chart-mode]").forEach((b) =>
+      b.classList.toggle("active", b === btn)
+    );
+    renderLogAnalytics();
+  });
+});
+
+document.querySelectorAll("[data-log-donut-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    logDonutMode = btn.dataset.logDonutMode;
+    document.querySelectorAll("[data-log-donut-mode]").forEach((b) =>
+      b.classList.toggle("active", b === btn)
+    );
+    renderLogAnalytics();
+  });
+});
+
+if (logChartBox) {
+  logChartBox.addEventListener("mousemove", (e) => handleLogChartPointer(e.clientX, e.clientY));
+  logChartBox.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.touches[0]) handleLogChartPointer(e.touches[0].clientX, e.touches[0].clientY);
+    },
+    { passive: true }
+  );
+  logChartBox.addEventListener(
+    "touchmove",
+    (e) => {
+      if (e.touches[0]) handleLogChartPointer(e.touches[0].clientX, e.touches[0].clientY);
+    },
+    { passive: true }
+  );
+  logChartBox.addEventListener("mouseleave", clearLogChartHover);
+}
+
+renderLogAnalytics();

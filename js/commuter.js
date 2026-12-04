@@ -95,26 +95,13 @@ function initCorridorMap() {
   });
 
   streetLayer = window.L.tileLayer(
-    "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+    "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     {
-      attribution: "&copy; OpenStreetMap &copy; CARTO",
-      subdomains: "abcd",
+      attribution: "&copy; OpenStreetMap contributors",
       maxZoom: 19
     }
-  );
+  ).addTo(map);
 
-  darkLayer = window.L.tileLayer(
-    "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-    {
-      attribution: "&copy; OpenStreetMap &copy; CARTO",
-      subdomains: "abcd",
-      maxZoom: 19
-    }
-  );
-
-  streetLayer.addTo(map);
-
-  // Corridor polyline
   const routeLine = window.L.polyline(SOUTHBOUND_PATH, {
     color: "#2563eb",
     weight: 4,
@@ -122,7 +109,6 @@ function initCorridorMap() {
     lineJoin: "round"
   }).addTo(map);
 
-  // Terminal markers
   const calambaIcon = window.L.divIcon({
     className: "",
     html: `<div class="av-terminal-pin">Calamba Terminal</div>`,
@@ -150,13 +136,11 @@ function initCorridorMap() {
   if (mapStyleBtn) {
     mapStyleBtn.addEventListener("click", () => {
       if (currentMapTheme === "street") {
-        map.removeLayer(streetLayer);
-        darkLayer.addTo(map);
+        mapEl.classList.add("map-dark-mode");
         currentMapTheme = "dark";
         mapStyleBtn.textContent = "Street Map";
       } else {
-        map.removeLayer(darkLayer);
-        streetLayer.addTo(map);
+        mapEl.classList.remove("map-dark-mode");
         currentMapTheme = "street";
         mapStyleBtn.textContent = "Dark Map";
       }

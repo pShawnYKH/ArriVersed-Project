@@ -937,3 +937,7 @@ tbody tr:hover {
     height: 300px;
   }
 }
+
+.corridor-map.map-dark-mode .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%);
+}

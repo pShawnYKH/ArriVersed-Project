@@ -59,13 +59,58 @@
     "veh_01": {
       "plateNumber": "NAA-4821",
       "unitLabel": "DLTB Co. #104",
-      "capacity": 45
+      "capacity": 45,
+      "terminal": "calamba",
+      "fleetStatus": "IN_BAY",
+      "queueOrder": 1
     },
     "veh_02": {
       "plateNumber": "NBC-7319",
-      "unitLabel": "ALPS Bus #208",
-      "capacity": 49
+      "unitLabel": "JAPS #201",
+      "capacity": 45,
+      "terminal": "batangas",
+      "fleetStatus": "IN_BAY",
+      "queueOrder": 1
+    },
+    "veh_03": {
+      "plateNumber": "NBC-7412",
+      "unitLabel": "JAPS #202",
+      "capacity": 45,
+      "terminal": "calamba",
+      "fleetStatus": "STANDBY",
+      "queueOrder": 2
+    },
+    "veh_04": {
+      "plateNumber": "NDF-8105",
+      "unitLabel": "JAPS #203",
+      "capacity": 45,
+      "terminal": "batangas",
+      "fleetStatus": "STANDBY",
+      "queueOrder": 2
+    },
+    "veh_05": {
+      "plateNumber": "NDF-8824",
+      "unitLabel": "JAPS #204",
+      "capacity": 45,
+      "terminal": "calamba",
+      "fleetStatus": "STANDBY",
+      "queueOrder": 3
+    },
+    "veh_06": {
+      "plateNumber": "NEE-9240",
+      "unitLabel": "JAPS #205",
+      "capacity": 45,
+      "terminal": "batangas",
+      "fleetStatus": "STANDBY",
+      "queueOrder": 3
     }
   },
-  "trip_logs": {}
+  "en_route": {},
+  "trip_logs": {},
+  "service_alert": {
+    "active": false,
+    "level": "info",
+    "message": "",
+    "updatedAt": 0
+  }
 }

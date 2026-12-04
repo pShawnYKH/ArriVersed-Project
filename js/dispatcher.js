@@ -52,16 +52,37 @@ const routesTbody = document.getElementById("routes-tbody");
 const logsTbody = document.getElementById("logs-tbody");
 const exportCsvBtn = document.getElementById("export-csv-btn");
 
+// Dynamically insert En Route Fleet Cycling monitor below Bay Controls
+let enRouteListEl = document.getElementById("dispatcher-en-route-grid");
+if (!enRouteListEl && baysGridEl) {
+  const wrapper = document.createElement("div");
+  wrapper.style.marginTop = "18px";
+  wrapper.innerHTML = `
+    <div class="section-header" style="margin-bottom: 10px;">
+      <h3>Active En Route Buses (Auto-Cycles on Arrival)</h3>
+      <span class="hint-text">Click "Mark Arrived" to cycle a bus into the destination terminal queue immediately</span>
+    </div>
+    <div id="dispatcher-en-route-grid" class="grid-bays">
+      <div class="card hint-text">No buses currently en route.</div>
+    </div>
+  `;
+  baysGridEl.insertAdjacentElement("afterend", wrapper);
+  enRouteListEl = document.getElementById("dispatcher-en-route-grid");
+}
+
 let state = {
   bays: {},
   routes: {},
   vehicles: {},
+  en_route: {},
   trip_logs: {},
   serviceAlert: null
 };
 
 let listenersAttached = false;
 let telemetryTimer = null;
+let autoArrivalTimer = null;
+const completingTrips = new Set();
 
 // Initialize AI Vision Controller
 const aiCounter = new AIVisionCounter({
@@ -77,6 +98,52 @@ const aiCounter = new AIVisionCounter({
     await setBaySeats(bayId, count);
   }
 });
+
+// Terminal & Fleet Rotation Helpers
+function getRouteTerminals(routeId, route = {}) {
+  if (route.direction === "northbound" || routeId === "batangas_to_calamba") {
+    return { origin: "batangas", dest: "calamba" };
+  }
+  return { origin: "calamba", dest: "batangas" };
+}
+
+function formatTerminalName(code) {
+  if (code === "batangas") return "Batangas City";
+  if (code === "calamba") return "Calamba";
+  if (code === "en_route") return "En Route";
+  return code || "Calamba";
+}
+
+function getStandbyQueue(terminal, excludeVehId = "") {
+  const assignedIds = new Set(
+    Object.values(state.bays || {})
+      .map((b) => b.vehicleId)
+      .filter(Boolean)
+  );
+  const enRouteIds = new Set(
+    Object.values(state.en_route || {})
+      .map((t) => t.vehicleId)
+      .filter(Boolean)
+  );
+
+  return Object.entries(state.vehicles || {})
+    .filter(([id, v]) => {
+      if (id === excludeVehId) return false;
+      if (assignedIds.has(id) || enRouteIds.has(id)) return false;
+      if (v.fleetStatus === "EN_ROUTE") return false;
+      return (v.terminal || "calamba") === terminal;
+    })
+    .sort(([, a], [, b]) => Number(a.queueOrder ?? 999999) - Number(b.queueOrder ?? 999999));
+}
+
+function getTripRemainingMs(trip, route) {
+  const anchorTime = Number(trip.progressUpdatedAt || trip.departedAt);
+  const anchorRemainingMins = Number(
+    trip.liveRemainingMinutes ?? trip.etaMinutesAtDeparture ?? route?.etaMinutes ?? 60
+  );
+  const elapsedMs = Math.max(0, Date.now() - anchorTime);
+  return anchorRemainingMins * 60 * 1000 - elapsedMs;
+}
 
 // Auth Handling
 loginForm.addEventListener("submit", async (e) => {
@@ -95,6 +162,7 @@ loginForm.addEventListener("submit", async (e) => {
 logoutBtn.addEventListener("click", async () => {
   aiCounter.stop();
   if (telemetryTimer) clearInterval(telemetryTimer);
+  if (autoArrivalTimer) clearInterval(autoArrivalTimer);
   await signOut(auth);
 });
 
@@ -113,6 +181,9 @@ onAuthStateChanged(auth, (user) => {
 
     if (telemetryTimer) clearInterval(telemetryTimer);
     telemetryTimer = setInterval(runTelemetrySync, 5 * 60 * 1000);
+
+    if (autoArrivalTimer) clearInterval(autoArrivalTimer);
+    autoArrivalTimer = setInterval(checkAutoArrivals, 10000);
   } else {
     authSection.classList.remove("hidden");
     dashboardSection.classList.add("hidden");
@@ -133,11 +204,19 @@ function attachListeners() {
   onValue(ref(db, dbPath("routes")), (snap) => {
     state.routes = snap.val() || {};
     renderBays();
+    renderEnRoutePanel();
     renderRoutesTable();
   });
 
   onValue(ref(db, dbPath("vehicles")), (snap) => {
     state.vehicles = snap.val() || {};
+    renderBays();
+    renderVehiclesTable();
+  });
+
+  onValue(ref(db, dbPath("en_route")), (snap) => {
+    state.en_route = snap.val() || {};
+    renderEnRoutePanel();
     renderBays();
     renderVehiclesTable();
   });
@@ -220,7 +299,7 @@ if (alertClearBtn) {
 // Seat Update Helper
 async function setBaySeats(bayId, targetSeats) {
   const bay = state.bays[bayId];
-  if (!bay) return;
+  if (!bay || !bay.vehicleId) return;
   const vehicle = state.vehicles[bay.vehicleId] || {};
   const capacity = Number(vehicle.capacity || 45);
   const clamped = Math.max(0, Math.min(capacity, Number(targetSeats)));
@@ -253,21 +332,31 @@ function renderBays() {
       )
       .join("");
 
-  const vehicleOptions = (selected) =>
-    Object.entries(state.vehicles)
+  const vehicleOptions = (selected) => {
+    const emptyOpt = `<option value="" ${!selected ? "selected" : ""}>-- Awaiting Incoming Bus --</option>`;
+    const items = Object.entries(state.vehicles)
       .map(
         ([id, v]) =>
-          `<option value="${escapeHtml(id)}" ${id === selected ? "selected" : ""}>${escapeHtml(v.unitLabel)} (${escapeHtml(v.plateNumber)} - ${v.capacity} seats)</option>`
+          `<option value="${escapeHtml(id)}" ${id === selected ? "selected" : ""}>${escapeHtml(v.unitLabel)} (${escapeHtml(v.plateNumber)} - ${formatTerminalName(v.terminal)})</option>`
       )
       .join("");
+    return emptyOpt + items;
+  };
 
   baysGridEl.innerHTML = bayEntries
     .map(([bayId, bay]) => {
-      const vehicle = state.vehicles[bay.vehicleId] || {};
-      const capacity = Number(vehicle.capacity || 45);
-      const occupied = Number(bay.occupiedSeats ?? 0);
+      const route = state.routes[bay.routeId] || {};
+      const vehicle = bay.vehicleId ? state.vehicles[bay.vehicleId] : null;
+      const capacity = Number(vehicle?.capacity || 45);
+      const occupied = vehicle ? Number(bay.occupiedSeats ?? 0) : 0;
       const status = bay.status || "QUEUED";
       const statusLabel = status.replace(/_/g, " ");
+
+      const { origin } = getRouteTerminals(bay.routeId, route);
+      const standby = getStandbyQueue(origin);
+      const queueText = standby.length
+        ? `Next in Queue: ${standby.map(([, v]) => v.unitLabel).join(" -> ")}`
+        : `Standby Queue (${formatTerminalName(origin)}): Empty`;
 
       return `
         <div class="card" data-bay-id="${escapeHtml(bayId)}">
@@ -294,22 +383,24 @@ function renderBays() {
             </div>
           </div>
 
+          <div class="hint-text" style="margin: 6px 0 10px;">${escapeHtml(queueText)}</div>
+
           <div class="seat-stats">
             <div><span class="seat-big">${occupied}</span> / ${capacity} passengers</div>
             <div class="hint-text">${Math.max(0, capacity - occupied)} left</div>
           </div>
 
           <div class="control-row">
-            <button class="btn btn-sm" data-action="dec" data-bay="${escapeHtml(bayId)}">-1 Seat</button>
-            <button class="btn btn-primary btn-sm" data-action="inc" data-bay="${escapeHtml(bayId)}">+1 Seat</button>
-            <button class="btn btn-sm" data-action="reset-seats" data-bay="${escapeHtml(bayId)}">Reset 0</button>
+            <button class="btn btn-sm" data-action="dec" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>-1 Seat</button>
+            <button class="btn btn-primary btn-sm" data-action="inc" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>+1 Seat</button>
+            <button class="btn btn-sm" data-action="reset-seats" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>Reset 0</button>
           </div>
 
           <div class="control-row">
             <button class="btn btn-sm" data-action="status" data-status="QUEUED" data-bay="${escapeHtml(bayId)}">Queued</button>
-            <button class="btn btn-success btn-sm" data-action="status" data-status="BOARDING" data-bay="${escapeHtml(bayId)}">Boarding</button>
-            <button class="btn btn-warning btn-sm" data-action="status" data-status="FULL" data-bay="${escapeHtml(bayId)}">Full</button>
-            <button class="btn btn-purple btn-sm" data-action="depart" data-bay="${escapeHtml(bayId)}">Mark Departed</button>
+            <button class="btn btn-success btn-sm" data-action="status" data-status="BOARDING" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>Boarding</button>
+            <button class="btn btn-warning btn-sm" data-action="status" data-status="FULL" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>Full</button>
+            <button class="btn btn-purple btn-sm" data-action="depart" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>Depart &amp; Cycle Next</button>
             <button class="btn btn-danger btn-sm" data-action="status" data-status="OUT_OF_SERVICE" data-bay="${escapeHtml(bayId)}">Out of Service</button>
           </div>
         </div>
@@ -318,10 +409,121 @@ function renderBays() {
     .join("");
 }
 
+// Render En Route Monitor Panel
+function renderEnRoutePanel() {
+  if (!enRouteListEl) return;
+  const entries = Object.entries(state.en_route || {}).sort(
+    ([, a], [, b]) => (b.departedAt || 0) - (a.departedAt || 0)
+  );
+
+  if (!entries.length) {
+    enRouteListEl.innerHTML = `<div class="card hint-text">No buses currently en route. Click "Depart &amp; Cycle Next" on a bay to dispatch a unit.</div>`;
+    return;
+  }
+
+  enRouteListEl.innerHTML = entries
+    .map(([tripId, trip]) => {
+      const route = state.routes[trip.routeId] || {};
+      const remainingMs = getTripRemainingMs(trip, route);
+      const minsLeft = Math.max(0, Math.ceil(remainingMs / 60000));
+      const destLabel = formatTerminalName(trip.destTerminal);
+
+      return `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">${escapeHtml(trip.vehicleLabel || "Bus")}</div>
+              <div class="card-sub">${escapeHtml(trip.routeName || "Route")} | Departed ${formatTime(trip.departedAt)}</div>
+            </div>
+            <span class="pill status-DEPARTED">EN ROUTE</span>
+          </div>
+          <div class="hint-text" style="margin-bottom: 10px;">
+            Est. ${minsLeft} min remaining | Heading to ${escapeHtml(destLabel)} Terminal (${trip.passengers ?? 0} passengers)
+          </div>
+          <div class="control-row">
+            <button class="btn btn-success btn-sm" data-arrive-trip="${escapeHtml(tripId)}">
+              Mark Arrived (Cycle to ${escapeHtml(destLabel)})
+            </button>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+// Complete an En Route trip and cycle the bus into the destination terminal
+async function completeEnRouteTrip(tripId) {
+  if (completingTrips.has(tripId)) return;
+  const trip = state.en_route[tripId];
+  if (!trip) return;
+
+  completingTrips.add(tripId);
+  try {
+    const now = Date.now();
+    const destTerminal = trip.destTerminal || "batangas";
+
+    // Remove from en_route
+    await remove(ref(db, dbPath(`en_route/${tripId}`)));
+
+    if (!trip.vehicleId || !state.vehicles[trip.vehicleId]) return;
+
+    // If a bay at the destination terminal is currently empty, slot this bus straight into it
+    const waitingBayEntry = Object.entries(state.bays || {}).find(([, b]) => {
+      if (b.vehicleId || b.status === "OUT_OF_SERVICE") return false;
+      const r = state.routes[b.routeId] || {};
+      return getRouteTerminals(b.routeId, r).origin === destTerminal;
+    });
+
+    if (waitingBayEntry) {
+      const [waitingBayId] = waitingBayEntry;
+      await Promise.all([
+        update(ref(db, dbPath(`vehicles/${trip.vehicleId}`)), {
+          terminal: destTerminal,
+          fleetStatus: "IN_BAY",
+          queueOrder: now
+        }),
+        update(ref(db, dbPath(`bays/${waitingBayId}`)), {
+          vehicleId: trip.vehicleId,
+          status: "QUEUED",
+          occupiedSeats: 0,
+          lastUpdated: now
+        })
+      ]);
+    } else {
+      await update(ref(db, dbPath(`vehicles/${trip.vehicleId}`)), {
+        terminal: destTerminal,
+        fleetStatus: "STANDBY",
+        queueOrder: now
+      });
+    }
+  } finally {
+    completingTrips.delete(tripId);
+  }
+}
+
+async function checkAutoArrivals() {
+  for (const [tripId, trip] of Object.entries(state.en_route || {})) {
+    const route = state.routes[trip.routeId] || {};
+    if (getTripRemainingMs(trip, route) <= 0) {
+      await completeEnRouteTrip(tripId);
+    }
+  }
+}
+
+if (enRouteListEl) {
+  enRouteListEl.addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-arrive-trip]");
+    if (!btn) return;
+    btn.disabled = true;
+    await completeEnRouteTrip(btn.dataset.arriveTrip);
+  });
+}
+
 // Delegated Bay Events
 baysGridEl.addEventListener("change", async (e) => {
   const bayId = e.target.dataset.bay;
   if (!bayId) return;
+  const bay = state.bays[bayId] || {};
 
   if (e.target.classList.contains("bay-route-select")) {
     await update(ref(db, dbPath(`bays/${bayId}`)), {
@@ -329,10 +531,34 @@ baysGridEl.addEventListener("change", async (e) => {
       lastUpdated: Date.now()
     });
   } else if (e.target.classList.contains("bay-vehicle-select")) {
-    await update(ref(db, dbPath(`bays/${bayId}`)), {
-      vehicleId: e.target.value,
-      lastUpdated: Date.now()
-    });
+    const prevVehId = bay.vehicleId;
+    const nextVehId = e.target.value;
+    const route = state.routes[bay.routeId] || {};
+    const { origin } = getRouteTerminals(bay.routeId, route);
+    const ops = [
+      update(ref(db, dbPath(`bays/${bayId}`)), {
+        vehicleId: nextVehId,
+        occupiedSeats: 0,
+        lastUpdated: Date.now()
+      })
+    ];
+    if (prevVehId && state.vehicles[prevVehId]) {
+      ops.push(
+        update(ref(db, dbPath(`vehicles/${prevVehId}`)), {
+          fleetStatus: "STANDBY",
+          terminal: origin
+        })
+      );
+    }
+    if (nextVehId && state.vehicles[nextVehId]) {
+      ops.push(
+        update(ref(db, dbPath(`vehicles/${nextVehId}`)), {
+          fleetStatus: "IN_BAY",
+          terminal: origin
+        })
+      );
+    }
+    await Promise.all(ops);
   }
 });
 
@@ -355,43 +581,86 @@ baysGridEl.addEventListener("click", async (e) => {
       status: btn.dataset.status,
       departedAt: null,
       etaMinutesAtDeparture: null,
-      progressPct: null,
-      progressUpdatedAt: null,
-      liveRemainingMinutes: null,
-      liveTotalEtaMinutes: null,
       lastUpdated: Date.now()
     });
   } else if (action === "depart") {
+    if (!bay.vehicleId || !state.vehicles[bay.vehicleId]) {
+      alert("No bus is currently assigned to this bay.");
+      return;
+    }
+
     const route = state.routes[bay.routeId] || {};
     const vehicle = state.vehicles[bay.vehicleId] || {};
+    const { origin, dest } = getRouteTerminals(bay.routeId, route);
     const now = Date.now();
     const etaMins = Number(route.etaMinutes || 60);
+    const vehicleLabel = `${vehicle.unitLabel || "Unknown"} (${vehicle.plateNumber || "--"})`;
 
-    await update(ref(db, dbPath(`bays/${bayId}`)), {
-      status: "DEPARTED",
+    // 1. Add active en-route tracker with progress-weighted ETA checkpoint
+    await push(ref(db, dbPath("en_route")), {
+      bayId,
+      bayName: bay.name || bayId,
+      routeId: bay.routeId || "",
+      routeName: route.name || "Unknown Route",
+      vehicleId: bay.vehicleId,
+      vehicleLabel,
+      passengers: Number(bay.occupiedSeats ?? 0),
+      capacity: Number(vehicle.capacity || 45),
+      originTerminal: origin,
+      destTerminal: dest,
       departedAt: now,
       etaMinutesAtDeparture: etaMins,
       progressPct: 0,
       progressUpdatedAt: now,
       liveRemainingMinutes: etaMins,
-      liveTotalEtaMinutes: etaMins,
-      lastUpdated: now
+      liveTotalEtaMinutes: etaMins
     });
 
+    // 2. Append permanent trip log entry
     await push(ref(db, dbPath("trip_logs")), {
       departedAt: now,
       bayId,
       bayName: bay.name || bayId,
       routeId: bay.routeId || "",
       routeName: route.name || "Unknown Route",
-      vehicleId: bay.vehicleId || "",
-      vehicleLabel: `${vehicle.unitLabel || "Unknown"} (${vehicle.plateNumber || "--"})`,
+      vehicleId: bay.vehicleId,
+      vehicleLabel,
       passengers: Number(bay.occupiedSeats ?? 0),
       capacity: Number(vehicle.capacity || 45),
       etaMinutes: etaMins,
       weather: `${route.weatherTempC ?? "--"}C ${route.weatherLabel || ""}`.trim(),
       operatorEmail: auth.currentUser?.email || "admin"
     });
+
+    // 3. Mark departing vehicle EN_ROUTE and cycle the next standby bus into this bay
+    const standby = getStandbyQueue(origin, bay.vehicleId);
+    const nextVehId = standby.length ? standby[0][0] : "";
+
+    const updates = [
+      update(ref(db, dbPath(`vehicles/${bay.vehicleId}`)), {
+        fleetStatus: "EN_ROUTE",
+        terminal: "en_route"
+      }),
+      update(ref(db, dbPath(`bays/${bayId}`)), {
+        vehicleId: nextVehId,
+        status: "QUEUED",
+        occupiedSeats: 0,
+        departedAt: null,
+        etaMinutesAtDeparture: null,
+        lastUpdated: now
+      })
+    ];
+
+    if (nextVehId) {
+      updates.push(
+        update(ref(db, dbPath(`vehicles/${nextVehId}`)), {
+          fleetStatus: "IN_BAY",
+          terminal: origin
+        })
+      );
+    }
+
+    await Promise.all(updates);
   }
 });
 
@@ -423,28 +692,28 @@ aiStopBtn.addEventListener("click", () => {
   aiStopBtn.disabled = true;
 });
 
-// Progress-Weighted Live Traffic ETA Sync for Departed Buses
-async function syncDepartedBaysEta() {
-  const [routesSnap, baysSnap] = await Promise.all([
+// Progress-Weighted Live Traffic ETA Sync for Active En-Route Buses
+async function syncEnRouteTripsEta() {
+  const [routesSnap, tripsSnap] = await Promise.all([
     get(ref(db, dbPath("routes"))),
-    get(ref(db, dbPath("bays")))
+    get(ref(db, dbPath("en_route")))
   ]);
 
   const latestRoutes = routesSnap.val() || {};
-  const latestBays = baysSnap.val() || {};
+  const latestTrips = tripsSnap.val() || {};
   const now = Date.now();
   const updates = [];
 
-  for (const [bayId, bay] of Object.entries(latestBays)) {
-    if (bay.status !== "DEPARTED" || !bay.departedAt) continue;
-    const route = latestRoutes[bay.routeId];
+  for (const [tripId, trip] of Object.entries(latestTrips)) {
+    if (!trip.departedAt) continue;
+    const route = latestRoutes[trip.routeId];
     if (!route || !route.etaMinutes) continue;
 
-    const prevUpdated = Number(bay.progressUpdatedAt || bay.departedAt);
+    const prevUpdated = Number(trip.progressUpdatedAt || trip.departedAt);
     const prevRemaining = Number(
-      bay.liveRemainingMinutes ?? bay.etaMinutesAtDeparture ?? route.etaMinutes
+      trip.liveRemainingMinutes ?? trip.etaMinutesAtDeparture ?? route.etaMinutes
     );
-    const prevProgress = Math.max(0, Math.min(1, Number(bay.progressPct ?? 0)));
+    const prevProgress = Math.max(0, Math.min(1, Number(trip.progressPct ?? 0)));
     const elapsedMins = Math.max(0, (now - prevUpdated) / 60000);
 
     let newProgress = prevProgress;
@@ -459,12 +728,11 @@ async function syncDepartedBaysEta() {
     const newRemainingMins = Math.max(0, (1 - newProgress) * newRouteEta);
 
     updates.push(
-      update(ref(db, dbPath(`bays/${bayId}`)), {
+      update(ref(db, dbPath(`en_route/${tripId}`)), {
         progressPct: Number(newProgress.toFixed(4)),
         progressUpdatedAt: now,
         liveRemainingMinutes: Number(newRemainingMins.toFixed(2)),
-        liveTotalEtaMinutes: newRouteEta,
-        lastUpdated: now
+        liveTotalEtaMinutes: newRouteEta
       })
     );
   }
@@ -480,7 +748,7 @@ async function runTelemetrySync() {
   telemetryStatusEl.textContent = "Syncing TomTom traffic and Open-Meteo weather...";
   try {
     const notes = await syncAllRoutesTelemetry(state.routes);
-    await syncDepartedBaysEta();
+    await syncEnRouteTripsEta();
     telemetryStatusEl.textContent = `Last sync (${formatTime(Date.now())}): ${notes.join(" | ")}`;
   } catch (err) {
     telemetryStatusEl.textContent = `Telemetry sync error: ${err.message}`;
@@ -495,10 +763,14 @@ syncTelemetryBtn.addEventListener("click", runTelemetrySync);
 vehicleForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const id = document.getElementById("veh-id").value.trim().replace(/\s+/g, "_");
+  const existing = state.vehicles[id] || {};
   await set(ref(db, dbPath(`vehicles/${id}`)), {
     unitLabel: document.getElementById("veh-unit").value.trim(),
     plateNumber: document.getElementById("veh-plate").value.trim(),
-    capacity: Number(document.getElementById("veh-cap").value)
+    capacity: Number(document.getElementById("veh-cap").value),
+    terminal: existing.terminal || "calamba",
+    fleetStatus: existing.fleetStatus || "STANDBY",
+    queueOrder: existing.queueOrder || Date.now()
   });
   vehicleForm.reset();
 });
@@ -510,7 +782,10 @@ function renderVehiclesTable() {
       ([id, v]) => `
         <tr>
           <td>${escapeHtml(id)}</td>
-          <td>${escapeHtml(v.unitLabel)}</td>
+          <td>
+            <div>${escapeHtml(v.unitLabel)}</div>
+            <div class="hint-text">${escapeHtml(formatTerminalName(v.terminal))} - ${escapeHtml((v.fleetStatus || "STANDBY").replace(/_/g, " "))}</div>
+          </td>
           <td>${escapeHtml(v.plateNumber)}</td>
           <td>${v.capacity}</td>
           <td><button class="btn btn-danger btn-sm" data-del-veh="${escapeHtml(id)}">Delete</button></td>

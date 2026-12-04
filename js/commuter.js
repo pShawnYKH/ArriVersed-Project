@@ -28,23 +28,86 @@ const mapResetBtn = document.getElementById("map-reset-btn");
 const STORAGE_BAYS = "arriversed_watch_bays";
 const STORAGE_TRIPS = "arriversed_watch_trips";
 
-const ROUTE_GEOMETRY_CACHE_KEY = "arriversed_star_corridor_v3";
-
-let SOUTHBOUND_PATH = [
-  [14.2059, 121.1566], // Calamba Crossing
-  [14.1850, 121.1475], // SLEX Southbound
-  [14.1560, 121.1445], // Sto. Tomas / STAR Tollway North
-  [14.1180, 121.1458], // Tanauan stretch
-  [14.0750, 121.1545], // Malvar stretch
-  [14.0280, 121.1605], // Balete / LIMA stretch
-  [13.9650, 121.1585], // STAR Tollway Lipa mainline (before exit)
-  [13.9320, 121.1510], // STAR Tollway Lipa mainline (past exit)
-  [13.8880, 121.1285], // Ibaan / San Jose stretch
-  [13.8420, 121.0990], // STAR Tollway South
-  [13.8090, 121.0760], // Balagtas / Batangas entry
-  [13.7885, 121.0617]  // Batangas City Grand Terminal
+// Manually traced corridor: Calamba to Batangas City
+const CALAMBA_TO_BATANGAS_PATH = [
+  [14.185140857283617, 121.13634885537006],
+  [14.185143377790308, 121.1366110091106],
+  [14.185740561088526, 121.13657950048189],
+  [14.186841137618881, 121.13659705989758],
+  [14.187436300334227, 121.1366746056155],
+  [14.188387078851115, 121.136976154733],
+  [14.188969334451278, 121.13724172363132],
+  [14.191611111771248, 121.13919173002239],
+  [14.19224538395477, 121.13991284517388],
+  [14.192211883973505, 121.14035542603123],
+  [14.191978719233216, 121.140855344407],
+  [14.192023652248475, 121.1412063833404],
+  [14.19211915454382, 121.1414475737649],
+  [14.192101814714201, 121.14165564732825],
+  [14.191742583470877, 121.1419690874709],
+  [14.190569251199117, 121.1424987646562],
+  [14.189882020104264, 121.14271085999432],
+  [14.189116589929313, 121.1428056477422],
+  [14.188111069997593, 121.14277017388304],
+  [14.185133610632118, 121.14264220942414],
+  [14.18351105847643, 121.14258726068788],
+  [14.179491278782118, 121.14282042029524],
+  [14.17597106864778, 121.14303446971702],
+  [14.170134781172257, 121.14276542509633],
+  [14.166404578578392, 121.14340477517868],
+  [14.163425487116333, 121.14361077895593],
+  [14.160888545908078, 121.14365768728752],
+  [14.157741902886695, 121.14394454465007],
+  [14.151739969667723, 121.14521504587749],
+  [14.146879776604694, 121.14626804179376],
+  [14.14080241695651, 121.14692662539399],
+  [14.13533724319904, 121.14542985635258],
+  [14.130792107018642, 121.14224820540379],
+  [14.12450239859932, 121.1366947961925],
+  [14.120483800565504, 121.1341162905495],
+  [14.112283395176728, 121.13028446230885],
+  [14.109507628497365, 121.12938479891122],
+  [14.105043666004061, 121.1288058398952],
+  [14.102884170257145, 121.12891730399066],
+  [14.098439731619711, 121.129954015886],
+  [14.093881701792546, 121.13185329092555],
+  [14.089828270768686, 121.1326664899413],
+  [14.079534290722302, 121.13098627035512],
+  [14.07522892437354, 121.13083818887849],
+  [14.06904107804968, 121.13240374947983],
+  [14.049757363923918, 121.14522423365473],
+  [14.045026281442022, 121.14752724292288],
+  [14.030046710091579, 121.15389625869],
+  [14.023664146026533, 121.15486885444679],
+  [13.994915558434766, 121.1547289371424],
+  [13.97619482088998, 121.14928245938079],
+  [13.926502677727903, 121.13036150431323],
+  [13.919105761704753, 121.12737915706018],
+  [13.900357649715747, 121.1262314931799],
+  [13.883441264218774, 121.12791172614382],
+  [13.87525268649166, 121.12669154246896],
+  [13.865182368933723, 121.12252309834996],
+  [13.859195356795748, 121.1212861376414],
+  [13.831662714983906, 121.12071600140398],
+  [13.812099374539025, 121.11159296803348],
+  [13.803186900969136, 121.10385200444297],
+  [13.798886906112514, 121.09807481373323],
+  [13.797560035560828, 121.09396242176956],
+  [13.797214632959255, 121.0761049850997],
+  [13.797319026207587, 121.07224559474304],
+  [13.797526379003004, 121.07099140156527],
+  [13.79718287165892, 121.06820765796387],
+  [13.796881838018933, 121.06505795293664],
+  [13.796489402635101, 121.06448920879158],
+  [13.79485256093815, 121.06357718980965],
+  [13.794322700014854, 121.0630324210019],
+  [13.790619327789484, 121.06112435453933],
+  [13.790116460430184, 121.06205193454474],
+  [13.789635543128092, 121.06193848891867]
 ];
-let NORTHBOUND_PATH = [...SOUTHBOUND_PATH].reverse();
+
+// Separate return path: Batangas City to Calamba (replace with your traced return coordinates when ready)
+const BATANGAS_TO_CALAMBA_PATH = [...CALAMBA_TO_BATANGAS_PATH].reverse();
 
 function loadSet(key) {
   try {
@@ -85,56 +148,53 @@ let lastAlertTimestamp = 0;
 // Leaflet Map State
 let map = null;
 let streetLayer = null;
+let southboundLine = null;
+let northboundLine = null;
 let currentMapTheme = "street";
 const busMarkers = new Map();
 
-async function loadRoadSnappedCorridor(routeLine) {
-  try {
-    localStorage.removeItem("arriversed_osrm_corridor_v1");
-    localStorage.removeItem("arriversed_osrm_corridor_v2");
-  } catch {
-    // Ignore storage errors
+function syncMapRouteLines() {
+  if (!map || typeof window.L === "undefined") return;
+
+  if (southboundLine) {
+    map.removeLayer(southboundLine);
+    southboundLine = null;
+  }
+  if (northboundLine) {
+    map.removeLayer(northboundLine);
+    northboundLine = null;
   }
 
-  try {
-    const cached = JSON.parse(localStorage.getItem(ROUTE_GEOMETRY_CACHE_KEY) || "null");
-    if (Array.isArray(cached) && cached.length > 10) {
-      SOUTHBOUND_PATH = cached;
-      NORTHBOUND_PATH = [...cached].reverse();
-      routeLine.setLatLngs(SOUTHBOUND_PATH);
-      syncMapBusMarkers();
-      return;
-    }
-  } catch {
-    // Ignore cache parse errors
+  const showSouth = state.filter === "all" || state.filter === "calamba_to_batangas";
+  const showNorth = state.filter === "all" || state.filter === "batangas_to_calamba";
+
+  if (showSouth) {
+    southboundLine = window.L.polyline(CALAMBA_TO_BATANGAS_PATH, {
+      color: "#2563eb",
+      weight: 4,
+      opacity: 0.88,
+      lineJoin: "round"
+    }).addTo(map);
   }
 
-  const osrmUrl =
-    "https://router.project-osrm.org/route/v1/driving/121.1566,14.2059;121.0617,13.7885?overview=full&geometries=geojson";
-
-  try {
-    const res = await fetch(osrmUrl);
-    if (!res.ok) return;
-    const data = await res.json();
-    const coords = data?.routes?.[0]?.geometry?.coordinates;
-    if (!Array.isArray(coords) || coords.length < 10) return;
-
-    const latLngs = coords.map(([lng, lat]) => [lat, lng]);
-    SOUTHBOUND_PATH = latLngs;
-    NORTHBOUND_PATH = [...latLngs].reverse();
-
-    routeLine.setLatLngs(SOUTHBOUND_PATH);
-    map.fitBounds(routeLine.getBounds(), { padding: [36, 36] });
-    syncMapBusMarkers();
-
-    try {
-      localStorage.setItem(ROUTE_GEOMETRY_CACHE_KEY, JSON.stringify(latLngs));
-    } catch {
-      // Ignore storage quota errors
-    }
-  } catch (err) {
-    console.warn("Using fallback corridor path:", err);
+  if (showNorth && state.filter === "batangas_to_calamba") {
+    northboundLine = window.L.polyline(BATANGAS_TO_CALAMBA_PATH, {
+      color: "#10b981",
+      weight: 4,
+      opacity: 0.88,
+      lineJoin: "round"
+    }).addTo(map);
   }
+}
+
+function fitCorridorBounds() {
+  if (!map) return;
+  const activePts =
+    state.filter === "batangas_to_calamba"
+      ? BATANGAS_TO_CALAMBA_PATH
+      : CALAMBA_TO_BATANGAS_PATH;
+  if (!activePts.length) return;
+  map.fitBounds(window.L.latLngBounds(activePts), { padding: [36, 36] });
 }
 
 function initCorridorMap() {
@@ -153,37 +213,34 @@ function initCorridorMap() {
     }
   ).addTo(map);
 
-  const routeLine = window.L.polyline(SOUTHBOUND_PATH, {
-    color: "#2563eb",
-    weight: 4,
-    opacity: 0.88,
-    lineJoin: "round"
-  }).addTo(map);
+  syncMapRouteLines();
+
+  const startPt = CALAMBA_TO_BATANGAS_PATH[0];
+  const endPt = CALAMBA_TO_BATANGAS_PATH[CALAMBA_TO_BATANGAS_PATH.length - 1];
 
   const calambaIcon = window.L.divIcon({
     className: "",
-    html: `<div class="av-terminal-pin">${icons.mapPin(12)}<span>Calamba Terminal</span></div>`,
+    html: `<div class="av-terminal-pin">${icons.mapPin(12)}<span>Calamba Origin</span></div>`,
     iconSize: [0, 0],
     iconAnchor: [64, 12]
   });
 
   const batangasIcon = window.L.divIcon({
     className: "",
-    html: `<div class="av-terminal-pin">${icons.mapPin(12)}<span>Batangas Grand Terminal</span></div>`,
+    html: `<div class="av-terminal-pin">${icons.mapPin(12)}<span>Batangas Destination</span></div>`,
     iconSize: [0, 0],
-    iconAnchor: [82, 12]
+    iconAnchor: [86, 12]
   });
 
-  window.L.marker(SOUTHBOUND_PATH[0], { icon: calambaIcon })
+  window.L.marker(startPt, { icon: calambaIcon })
     .addTo(map)
-    .bindPopup("<strong>Calamba Crossing Terminal</strong><br/>Origin for Southbound trips");
+    .bindPopup("<strong>Southbound Start</strong><br/>Calamba Corridor");
 
-  window.L.marker(SOUTHBOUND_PATH[SOUTHBOUND_PATH.length - 1], { icon: batangasIcon })
+  window.L.marker(endPt, { icon: batangasIcon })
     .addTo(map)
-    .bindPopup("<strong>Batangas City Grand Terminal</strong><br/>Origin for Northbound trips");
+    .bindPopup("<strong>Southbound End</strong><br/>Batangas City Corridor");
 
-  map.fitBounds(routeLine.getBounds(), { padding: [36, 36] });
-  loadRoadSnappedCorridor(routeLine);
+  fitCorridorBounds();
 
   if (mapStyleBtn) {
     mapStyleBtn.addEventListener("click", () => {
@@ -201,25 +258,16 @@ function initCorridorMap() {
 
   if (mapResetBtn) {
     mapResetBtn.addEventListener("click", () => {
-      map.fitBounds(routeLine.getBounds(), { padding: [36, 36] });
+      fitCorridorBounds();
     });
   }
 }
 
 function getPathForTrip(trip, route) {
   if (trip.routeId === "batangas_to_calamba" || route?.direction === "northbound") {
-    return NORTHBOUND_PATH;
+    return BATANGAS_TO_CALAMBA_PATH;
   }
-  if (trip.routeId === "calamba_to_batangas" || route?.direction === "southbound") {
-    return SOUTHBOUND_PATH;
-  }
-  if (route?.originLat && route?.originLng && route?.destLat && route?.destLng) {
-    return [
-      [Number(route.originLat), Number(route.originLng)],
-      [Number(route.destLat), Number(route.destLng)]
-    ];
-  }
-  return SOUTHBOUND_PATH;
+  return CALAMBA_TO_BATANGAS_PATH;
 }
 
 function interpolateAlongPath(points, rawFraction) {
@@ -366,6 +414,8 @@ filterTabsEl.addEventListener("click", (e) => {
   btn.classList.add("active");
   renderBays();
   renderEnRoute();
+  syncMapRouteLines();
+  fitCorridorBounds();
   syncMapBusMarkers();
 });
 
@@ -550,13 +600,11 @@ function getTripProgressMetrics(trip, route) {
   const totalSec = Math.floor(remainingMs / 1000);
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
-  const syncedTag =
-    trip.progressUpdatedAt && trip.progressUpdatedAt > trip.departedAt ? " | Live traffic" : "";
 
   return {
     progress: liveProgress,
     pct,
-    text: `${pct}% of trip${kmText} | ~${mins}m ${String(secs).padStart(2, "0")}s left${syncedTag}`
+    text: `${pct}% of trip${kmText} | ~${mins}m ${String(secs).padStart(2, "0")}s left`
   };
 }
 

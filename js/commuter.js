@@ -334,40 +334,30 @@ function initCorridorMap() {
 
   syncMapRouteLines();
 
-  const southStart = CALAMBA_TO_BATANGAS_PATH[0];
-  const southEnd = CALAMBA_TO_BATANGAS_PATH[CALAMBA_TO_BATANGAS_PATH.length - 1];
-  const northStart = BATANGAS_TO_CALAMBA_PATH[0];
-  const northEnd = BATANGAS_TO_CALAMBA_PATH[BATANGAS_TO_CALAMBA_PATH.length - 1];
+  const calambaEndpoint = CALAMBA_TO_BATANGAS_PATH[0];
+  const batangasEndpoint = CALAMBA_TO_BATANGAS_PATH[CALAMBA_TO_BATANGAS_PATH.length - 1];
 
   const calambaIcon = window.L.divIcon({
     className: "",
-    html: `<div class="av-terminal-pin">${icons.mapPin(12)}<span>Calamba Corridor</span></div>`,
+    html: `<div class="av-terminal-pin">${icons.mapPin(12)}<span>Calamba Terminal</span></div>`,
     iconSize: [0, 0],
     iconAnchor: [66, 12]
   });
 
   const batangasIcon = window.L.divIcon({
     className: "",
-    html: `<div class="av-terminal-pin">${icons.mapPin(12)}<span>Batangas Corridor</span></div>`,
+    html: `<div class="av-terminal-pin">${icons.mapPin(12)}<span>Batangas Terminal</span></div>`,
     iconSize: [0, 0],
-    iconAnchor: [74, 12]
+    iconAnchor: [68, 12]
   });
 
-  window.L.marker(southStart, { icon: calambaIcon })
+  window.L.marker(calambaEndpoint, { icon: calambaIcon })
     .addTo(map)
-    .bindPopup("<strong>Calamba End</strong><br/>Southbound start / Northbound end");
+    .bindPopup("<strong>Calamba End</strong><br/>Calamba to Batangas City corridor");
 
-  window.L.marker(southEnd, { icon: batangasIcon })
+  window.L.marker(batangasEndpoint, { icon: batangasIcon })
     .addTo(map)
-    .bindPopup("<strong>Batangas End</strong><br/>Southbound destination");
-
-  window.L.marker(northStart, { icon: batangasIcon })
-    .addTo(map)
-    .bindPopup("<strong>Batangas Start</strong><br/>Northbound origin");
-
-  window.L.marker(northEnd, { icon: calambaIcon })
-    .addTo(map)
-    .bindPopup("<strong>Calamba Destination</strong><br/>Northbound arrival");
+    .bindPopup("<strong>Batangas End</strong><br/>Batangas City to Calamba corridor");
 
   fitCorridorBounds();
 

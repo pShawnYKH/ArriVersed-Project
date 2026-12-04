@@ -1,0 +1,8 @@
+{
+  "name": "ArriVersed Live Terminal Board",
+  "short_name": "ArriVersed",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a"
+}

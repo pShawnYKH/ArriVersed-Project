@@ -23,6 +23,17 @@ const loginError = document.getElementById("login-error");
 const operatorEmailEl = document.getElementById("operator-email");
 const logoutBtn = document.getElementById("logout-btn");
 
+const kpiTripsEl = document.getElementById("kpi-trips");
+const kpiPassengersEl = document.getElementById("kpi-passengers");
+const kpiLoadEl = document.getElementById("kpi-load");
+const kpiActiveBaysEl = document.getElementById("kpi-active-bays");
+
+const alertForm = document.getElementById("alert-form");
+const alertLevelEl = document.getElementById("alert-level");
+const alertMessageEl = document.getElementById("alert-message");
+const alertClearBtn = document.getElementById("alert-clear-btn");
+const alertCurrentStatusEl = document.getElementById("alert-current-status");
+
 const baysGridEl = document.getElementById("dispatcher-bays-grid");
 const syncTelemetryBtn = document.getElementById("sync-telemetry-btn");
 const telemetryStatusEl = document.getElementById("telemetry-status");
@@ -44,7 +55,8 @@ let state = {
   bays: {},
   routes: {},
   vehicles: {},
-  trip_logs: {}
+  trip_logs: {},
+  serviceAlert: null
 };
 
 let listenersAttached = false;
@@ -114,6 +126,7 @@ function attachListeners() {
     state.bays = snap.val() || {};
     renderBays();
     renderAiBayOptions();
+    renderKpis();
   });
 
   onValue(ref(db, dbPath("routes")), (snap) => {
@@ -131,6 +144,75 @@ function attachListeners() {
   onValue(ref(db, dbPath("trip_logs")), (snap) => {
     state.trip_logs = snap.val() || {};
     renderLogsTable();
+    renderKpis();
+  });
+
+  onValue(ref(db, dbPath("service_alert")), (snap) => {
+    state.serviceAlert = snap.val();
+    renderAlertStatus();
+  });
+}
+
+// Live Shift KPIs
+function renderKpis() {
+  const logs = Object.values(state.trip_logs || {});
+  const totalTrips = logs.length;
+  const totalPassengers = logs.reduce((sum, l) => sum + Number(l.passengers || 0), 0);
+  const totalCapacity = logs.reduce((sum, l) => sum + Number(l.capacity || 0), 0);
+  const avgLoad = totalCapacity > 0 ? Math.round((totalPassengers / totalCapacity) * 100) : 0;
+
+  const bays = Object.values(state.bays || {});
+  const operationalBays = bays.filter((b) => b.status !== "OUT_OF_SERVICE").length;
+
+  if (kpiTripsEl) kpiTripsEl.textContent = String(totalTrips);
+  if (kpiPassengersEl) kpiPassengersEl.textContent = String(totalPassengers);
+  if (kpiLoadEl) kpiLoadEl.textContent = `${avgLoad}%`;
+  if (kpiActiveBaysEl) kpiActiveBaysEl.textContent = `${operationalBays} / ${bays.length}`;
+}
+
+// Service Alert Broadcast Controls
+function renderAlertStatus() {
+  if (!alertCurrentStatusEl) return;
+  const alert = state.serviceAlert;
+  if (alert && alert.active && alert.message) {
+    alertCurrentStatusEl.textContent = `Active (${(alert.level || "info").toUpperCase()}): "${alert.message}"`;
+    if (alertMessageEl && document.activeElement !== alertMessageEl) {
+      alertMessageEl.value = alert.message;
+    }
+    if (alertLevelEl && alert.level) {
+      alertLevelEl.value = alert.level;
+    }
+  } else {
+    alertCurrentStatusEl.textContent = "No active advisory";
+  }
+}
+
+if (alertForm) {
+  alertForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const message = alertMessageEl.value.trim();
+    if (!message) return;
+
+    await set(ref(db, dbPath("service_alert")), {
+      active: true,
+      level: alertLevelEl.value || "warning",
+      message,
+      updatedAt: Date.now(),
+      updatedBy: auth.currentUser?.email || "admin"
+    });
+  });
+}
+
+if (alertClearBtn) {
+  alertClearBtn.addEventListener("click", async () => {
+    await set(ref(db, dbPath("service_alert")), {
+      active: false,
+      level: "info",
+      message: "",
+      updatedAt: Date.now(),
+      updatedBy: auth.currentUser?.email || "admin"
+    });
+    if (alertMessageEl) alertMessageEl.value = "";
   });
 }
 
@@ -184,6 +266,7 @@ function renderBays() {
       const capacity = Number(vehicle.capacity || 45);
       const occupied = Number(bay.occupiedSeats ?? 0);
       const status = bay.status || "QUEUED";
+      const statusLabel = status.replace(/_/g, " ");
 
       return `
         <div class="card" data-bay-id="${escapeHtml(bayId)}">
@@ -192,7 +275,7 @@ function renderBays() {
               <div class="card-title">${escapeHtml(bay.name || bayId)}</div>
               <div class="card-sub">Updated: ${formatTime(bay.lastUpdated)}</div>
             </div>
-            <span class="pill status-${escapeHtml(status)}">${escapeHtml(status)}</span>
+            <span class="pill status-${escapeHtml(status)}">${escapeHtml(statusLabel)}</span>
           </div>
 
           <div class="form-grid">
@@ -226,6 +309,7 @@ function renderBays() {
             <button class="btn btn-success btn-sm" data-action="status" data-status="BOARDING" data-bay="${escapeHtml(bayId)}">Boarding</button>
             <button class="btn btn-warning btn-sm" data-action="status" data-status="FULL" data-bay="${escapeHtml(bayId)}">Full</button>
             <button class="btn btn-purple btn-sm" data-action="depart" data-bay="${escapeHtml(bayId)}">Mark Departed</button>
+            <button class="btn btn-danger btn-sm" data-action="status" data-status="OUT_OF_SERVICE" data-bay="${escapeHtml(bayId)}">Out of Service</button>
           </div>
         </div>
       `;

@@ -8,6 +8,33 @@
   <!-- TensorFlow.js & COCO-SSD for Client-Side AI Seat Counter -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+  <style>
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .kpi-card {
+      padding: 14px 16px;
+    }
+    .kpi-label {
+      font-size: 0.78rem;
+      color: #94a3b8;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .kpi-value {
+      font-size: 1.55rem;
+      font-weight: 700;
+      margin-top: 4px;
+    }
+    .status-OUT_OF_SERVICE {
+      background: rgba(239, 68, 68, 0.18);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.45);
+    }
+  </style>
 </head>
 <body>
   <header class="topbar">
@@ -51,6 +78,62 @@
 
     <!-- Protected Dashboard -->
     <div id="dashboard-section" class="hidden">
+      <!-- Shift Operations KPIs -->
+      <section class="section">
+        <div class="kpi-grid">
+          <div class="card kpi-card">
+            <div class="kpi-label">Trips Dispatched</div>
+            <div id="kpi-trips" class="kpi-value">0</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label">Passengers Moved</div>
+            <div id="kpi-passengers" class="kpi-value">0</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label">Avg. Bus Load</div>
+            <div id="kpi-load" class="kpi-value">0%</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label">Operational Bays</div>
+            <div id="kpi-active-bays" class="kpi-value">0 / 0</div>
+          </div>
+        </div>
+
+        <!-- Live Service Alert Broadcaster -->
+        <div class="card">
+          <div class="section-header" style="margin-bottom: 10px;">
+            <h3>Live Commuter Service Alert Broadcast</h3>
+            <span id="alert-current-status" class="hint-text">No active advisory</span>
+          </div>
+          <form id="alert-form">
+            <div class="form-grid" style="align-items: end;">
+              <div>
+                <label for="alert-level">Severity</label>
+                <select id="alert-level">
+                  <option value="info">Info (Boarding / General)</option>
+                  <option value="warning" selected>Warning (Traffic / Weather Delay)</option>
+                  <option value="urgent">Urgent (Disruption / Final Call)</option>
+                </select>
+              </div>
+              <div style="grid-column: span 2;">
+                <label for="alert-message">Advisory Message (Pushes to Commuter Phones & Board)</label>
+                <input
+                  id="alert-message"
+                  type="text"
+                  maxlength="160"
+                  required
+                  placeholder="e.g., Heavy rain along STAR Tollway - expect 15 min delay."
+                />
+              </div>
+            </div>
+            <div class="control-row" style="margin-top: 10px;">
+              <button type="submit" class="btn btn-warning btn-sm">Broadcast Alert</button>
+              <button type="button" id="alert-clear-btn" class="btn btn-sm">Clear Active Alert</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
       <!-- 1. Bay Controls -->
       <section class="section">
         <div class="section-header">

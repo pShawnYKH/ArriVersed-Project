@@ -1,8 +1,19 @@
 import { ref, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 import { db, dbPath, escapeHtml, formatTime } from "./firebase-init.js";
+import {
+  initNotifications,
+  enableNotifications,
+  getNotificationStatus,
+  sendTransitNotification
+} from "./notify.js";
 
 const badgeEl = document.getElementById("connection-badge");
 const clockEl = document.getElementById("clock-display");
+const notifyBtn = document.getElementById("notify-btn");
+const alertBannerEl = document.getElementById("service-alert-banner");
+const alertTitleEl = document.getElementById("service-alert-title");
+const alertTextEl = document.getElementById("service-alert-text");
+const alertTimeEl = document.getElementById("service-alert-time");
 const telemetryStripEl = document.getElementById("telemetry-strip");
 const telemetryNoteEl = document.getElementById("telemetry-sync-note");
 const baysGridEl = document.getElementById("bays-grid");
@@ -12,8 +23,14 @@ let state = {
   bays: {},
   routes: {},
   vehicles: {},
+  serviceAlert: null,
   filter: "all"
 };
+
+let prevBays = {};
+let hasLoadedBays = false;
+let hasLoadedAlert = false;
+let lastAlertTimestamp = 0;
 
 function updateClock() {
   clockEl.textContent = new Date().toLocaleTimeString([], {
@@ -25,6 +42,31 @@ function updateClock() {
 setInterval(updateClock, 1000);
 updateClock();
 
+// Notification button setup
+function syncNotifyButton() {
+  if (!notifyBtn) return;
+  const status = getNotificationStatus();
+  if (status === "granted") {
+    notifyBtn.textContent = "Alerts On";
+    notifyBtn.classList.add("btn-alerts-on");
+  } else if (status === "denied") {
+    notifyBtn.textContent = "In-App Alerts Only";
+    notifyBtn.classList.remove("btn-alerts-on");
+  } else {
+    notifyBtn.textContent = "Enable Alerts";
+    notifyBtn.classList.remove("btn-alerts-on");
+  }
+}
+
+initNotifications().then(syncNotifyButton);
+
+if (notifyBtn) {
+  notifyBtn.addEventListener("click", async () => {
+    await enableNotifications();
+    syncNotifyButton();
+  });
+}
+
 filterTabsEl.addEventListener("click", (e) => {
   const btn = e.target.closest(".filter-tab");
   if (!btn) return;
@@ -33,6 +75,27 @@ filterTabsEl.addEventListener("click", (e) => {
   btn.classList.add("active");
   renderBays();
 });
+
+function renderServiceAlert() {
+  if (!alertBannerEl) return;
+  const alert = state.serviceAlert;
+  if (!alert || !alert.active || !alert.message) {
+    alertBannerEl.classList.add("hidden");
+    return;
+  }
+
+  const level = alert.level || "info";
+  const titles = {
+    info: "Terminal Advisory",
+    warning: "Service Warning",
+    urgent: "Urgent Terminal Alert"
+  };
+
+  alertBannerEl.className = `alert-banner alert-${level}`;
+  alertTitleEl.textContent = titles[level] || "Terminal Advisory";
+  alertTextEl.textContent = alert.message;
+  alertTimeEl.textContent = alert.updatedAt ? formatTime(alert.updatedAt) : "";
+}
 
 function renderTelemetry() {
   const routeEntries = Object.entries(state.routes || {});
@@ -102,27 +165,32 @@ function renderBays() {
       const pct = capacity > 0 ? Math.round((occupied / capacity) * 100) : 0;
       const barClass = pct >= 95 ? "full" : pct >= 70 ? "warn" : "";
       const status = bay.status || "QUEUED";
+      const statusLabel = status.replace(/_/g, " ");
+      const isOutOfService = status === "OUT_OF_SERVICE";
       const countdown = getCountdownText(bay, route);
 
       return `
-        <article class="card" data-bay-id="${escapeHtml(bayId)}">
+        <article class="card ${isOutOfService ? "card-oos" : ""}" data-bay-id="${escapeHtml(bayId)}">
           <div class="card-header">
             <div>
               <div class="card-title">${escapeHtml(bay.name || bayId)}</div>
               <div class="card-sub">${escapeHtml(route.name || "Unassigned Route")}</div>
             </div>
-            <span class="pill status-${escapeHtml(status)}">${escapeHtml(status)}</span>
+            <span class="pill status-${escapeHtml(status)}">${escapeHtml(statusLabel)}</span>
           </div>
 
           <div class="seat-stats">
             <div>
-              <span class="seat-big">${seatsLeft}</span>
-              <span class="hint-text"> seats available</span>
+              ${
+                isOutOfService
+                  ? `<span class="seat-big">Closed</span><span class="hint-text"> temporarily out of service</span>`
+                  : `<span class="seat-big">${seatsLeft}</span><span class="hint-text"> seats available</span>`
+              }
             </div>
-            <div class="hint-text">${occupied} / ${capacity} occupied (${pct}%)</div>
+            <div class="hint-text">${isOutOfService ? "Maintenance / Hold" : `${occupied} / ${capacity} occupied (${pct}%)`}</div>
           </div>
           <div class="progress-track">
-            <div class="progress-fill ${barClass}" style="width: ${pct}%"></div>
+            <div class="progress-fill ${barClass}" style="width: ${isOutOfService ? 0 : pct}%"></div>
           </div>
 
           <div class="bay-meta">
@@ -151,6 +219,66 @@ function renderBays() {
     .join("");
 }
 
+function checkBayNotifications(nextBays) {
+  for (const [bayId, bay] of Object.entries(nextBays)) {
+    const prev = prevBays[bayId];
+    if (!prev) continue;
+
+    // Respect active route filter when notifying commuters
+    if (state.filter !== "all" && bay.routeId !== state.filter) continue;
+
+    const bayName = bay.name || bayId;
+    const routeName = state.routes[bay.routeId]?.name || "Route";
+    const vehicle = state.vehicles[bay.vehicleId] || {};
+    const capacity = Number(vehicle.capacity || 45);
+    const prevLeft = Math.max(0, capacity - Number(prev.occupiedSeats ?? 0));
+    const nextLeft = Math.max(0, capacity - Number(bay.occupiedSeats ?? 0));
+
+    if (prev.status !== bay.status) {
+      if (bay.status === "BOARDING") {
+        sendTransitNotification({
+          title: `${bayName} Now Boarding`,
+          body: `${routeName} (${vehicle.unitLabel || "Bus"}) - ${nextLeft} seats available.`,
+          tag: `bay-status-${bayId}`,
+          level: "info"
+        });
+      } else if (bay.status === "FULL") {
+        sendTransitNotification({
+          title: `${bayName} is Now Full`,
+          body: `${routeName} has reached full seating capacity.`,
+          tag: `bay-status-${bayId}`,
+          level: "warning"
+        });
+      } else if (bay.status === "DEPARTED") {
+        sendTransitNotification({
+          title: `${bayName} Departed`,
+          body: `${routeName} is now en route. Est. travel time: ${bay.etaMinutesAtDeparture || "--"} mins.`,
+          tag: `bay-status-${bayId}`,
+          level: "info"
+        });
+      } else if (bay.status === "OUT_OF_SERVICE") {
+        sendTransitNotification({
+          title: `${bayName} Out of Service`,
+          body: `${bayName} (${routeName}) is temporarily unavailable.`,
+          tag: `bay-status-${bayId}`,
+          level: "urgent"
+        });
+      }
+      continue;
+    }
+
+    // Low-seat threshold alert (drops to 5 or fewer while boarding)
+    if (bay.status === "BOARDING" && prevLeft > 5 && nextLeft <= 5 && nextLeft > 0) {
+      sendTransitNotification({
+        title: `Low Seats on ${bayName}`,
+        body: `Only ${nextLeft} seat${nextLeft === 1 ? "" : "s"} left for ${routeName} (${vehicle.unitLabel || "Bus"}).`,
+        tag: `bay-seats-${bayId}`,
+        level: "warning"
+      });
+    }
+  }
+}
+
 // Tick departed bus countdowns every second without re-rendering full DOM
 setInterval(() => {
   document.querySelectorAll("[data-countdown-bay]").forEach((el) => {
@@ -168,7 +296,13 @@ onValue(
   (snap) => {
     badgeEl.textContent = "LIVE";
     badgeEl.className = "pill pill-live";
-    state.bays = snap.val() || {};
+    const nextBays = snap.val() || {};
+    if (hasLoadedBays) {
+      checkBayNotifications(nextBays);
+    }
+    prevBays = nextBays;
+    hasLoadedBays = true;
+    state.bays = nextBays;
     renderBays();
   },
   (err) => {
@@ -187,4 +321,35 @@ onValue(ref(db, dbPath("routes")), (snap) => {
 onValue(ref(db, dbPath("vehicles")), (snap) => {
   state.vehicles = snap.val() || {};
   renderBays();
+});
+
+onValue(ref(db, dbPath("service_alert")), (snap) => {
+  const alertData = snap.val();
+  state.serviceAlert = alertData;
+  renderServiceAlert();
+
+  if (
+    hasLoadedAlert &&
+    alertData &&
+    alertData.active &&
+    alertData.message &&
+    alertData.updatedAt !== lastAlertTimestamp
+  ) {
+    const titles = {
+      info: "Terminal Advisory",
+      warning: "Service Warning",
+      urgent: "Urgent Terminal Alert"
+    };
+    sendTransitNotification({
+      title: titles[alertData.level] || "Terminal Advisory",
+      body: alertData.message,
+      tag: "arriversed-service-alert",
+      level: alertData.level || "warning"
+    });
+  }
+
+  if (alertData?.updatedAt) {
+    lastAlertTimestamp = alertData.updatedAt;
+  }
+  hasLoadedAlert = true;
 });

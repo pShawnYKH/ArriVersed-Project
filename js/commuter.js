@@ -21,9 +21,20 @@ const telemetryNoteEl = document.getElementById("telemetry-sync-note");
 const baysGridEl = document.getElementById("bays-grid");
 const enRouteGridEl = document.getElementById("en-route-grid");
 const filterTabsEl = document.getElementById("filter-tabs");
+
 const mapEl = document.getElementById("corridor-map");
 const mapStyleBtn = document.getElementById("map-style-btn");
 const mapResetBtn = document.getElementById("map-reset-btn");
+const visualTitleEl = document.getElementById("visual-section-title");
+const visualSubEl = document.getElementById("visual-section-sub");
+const mapActionControlsEl = document.getElementById("map-action-controls");
+const seatActionControlsEl = document.getElementById("seat-action-controls");
+const mapViewPanelEl = document.getElementById("map-view-panel");
+const seatViewPanelEl = document.getElementById("seat-view-panel");
+const seatBaySelectEl = document.getElementById("seat-bay-select");
+const seatViewHeaderEl = document.getElementById("seat-view-header");
+const busSeatStageEl = document.getElementById("bus-seat-stage");
+const visualViewBtns = document.querySelectorAll("[data-visual-view]");
 
 const STORAGE_BAYS = "arriversed_watch_bays";
 const STORAGE_TRIPS = "arriversed_watch_trips";
@@ -265,6 +276,8 @@ let streetLayer = null;
 let southboundLine = null;
 let northboundLine = null;
 let currentMapTheme = "street";
+let currentVisualView = "map";
+let selectedSeatBayId = "";
 const busMarkers = new Map();
 
 function syncMapRouteLines() {
@@ -377,6 +390,188 @@ function initCorridorMap() {
       fitCorridorBounds();
     });
   }
+}
+
+/* Switchable Route Map / Bus Seat Layout Visual */
+function setVisualView(view, bayId = null) {
+  currentVisualView = view === "seats" ? "seats" : "map";
+  if (bayId && state.bays[bayId]) {
+    selectedSeatBayId = bayId;
+  }
+
+  visualViewBtns.forEach((btn) => {
+    const isActive = btn.dataset.visualView === currentVisualView;
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-selected", String(isActive));
+  });
+
+  const isSeats = currentVisualView === "seats";
+  if (mapViewPanelEl) mapViewPanelEl.classList.toggle("hidden", isSeats);
+  if (seatViewPanelEl) seatViewPanelEl.classList.toggle("hidden", !isSeats);
+  if (mapActionControlsEl) mapActionControlsEl.classList.toggle("hidden", isSeats);
+  if (seatActionControlsEl) seatActionControlsEl.classList.toggle("hidden", !isSeats);
+
+  if (visualTitleEl) {
+    visualTitleEl.textContent = isSeats ? "Bus Seat Overview" : "Live Route Map";
+  }
+  if (visualSubEl) {
+    visualSubEl.textContent = isSeats
+      ? "Live cabin occupancy visual for the selected loading bay"
+      : "Estimated bus positions along SLEX & STAR Tollway";
+  }
+
+  if (isSeats) {
+    syncSeatBaySelector();
+    renderSeatView();
+  } else {
+    setTimeout(() => {
+      if (map) {
+        map.invalidateSize();
+        syncMapBusMarkers();
+      }
+    }, 60);
+  }
+}
+
+visualViewBtns.forEach((btn) => {
+  btn.addEventListener("click", () => setVisualView(btn.dataset.visualView));
+});
+
+if (seatBaySelectEl) {
+  seatBaySelectEl.addEventListener("change", () => {
+    selectedSeatBayId = seatBaySelectEl.value;
+    renderSeatView();
+  });
+}
+
+function getFilteredBayEntries() {
+  return Object.entries(state.bays || {})
+    .filter(([, bay]) => state.filter === "all" || bay.routeId === state.filter)
+    .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
+}
+
+function syncSeatBaySelector() {
+  if (!seatBaySelectEl) return;
+  const entries = getFilteredBayEntries();
+  if (!entries.length) {
+    seatBaySelectEl.innerHTML = `<option value="">No bays available</option>`;
+    selectedSeatBayId = "";
+    return;
+  }
+
+  if (!selectedSeatBayId || !entries.some(([id]) => id === selectedSeatBayId)) {
+    selectedSeatBayId = entries[0][0];
+  }
+
+  seatBaySelectEl.innerHTML = entries
+    .map(([id, bay]) => {
+      const v = bay.vehicleId ? state.vehicles[bay.vehicleId] : null;
+      const label = v ? `${bay.name || id} - ${v.unitLabel}` : `${bay.name || id} (No Bus)`;
+      return `<option value="${escapeHtml(id)}" ${id === selectedSeatBayId ? "selected" : ""}>${escapeHtml(label)}</option>`;
+    })
+    .join("");
+}
+
+function buildSeatCell(idx, occupied) {
+  const filled = idx < occupied;
+  return `<span class="bus-seat ${filled ? "is-filled" : ""}" title="Seat ${idx + 1}: ${filled ? "Occupied" : "Open"}"></span>`;
+}
+
+function renderSeatView() {
+  if (!seatViewHeaderEl || !busSeatStageEl) return;
+
+  const bay = selectedSeatBayId ? state.bays[selectedSeatBayId] : null;
+  if (!bay) {
+    seatViewHeaderEl.innerHTML = `<span class="hint-text">No loading bays match the selected route.</span>`;
+    busSeatStageEl.innerHTML = `<div class="hint-text">Select a route with an active bay to view cabin seats.</div>`;
+    return;
+  }
+
+  const route = state.routes[bay.routeId] || {};
+  const vehicle = bay.vehicleId ? state.vehicles[bay.vehicleId] : null;
+  const status = bay.status || "QUEUED";
+  const isOutOfService = status === "OUT_OF_SERVICE";
+  const capacity = Math.max(8, Math.min(65, Number(vehicle?.capacity || 45)));
+  const occupied = vehicle && !isOutOfService ? Math.max(0, Math.min(capacity, Number(bay.occupiedSeats ?? 0))) : 0;
+  const seatsLeft = Math.max(0, capacity - occupied);
+  const pct = capacity > 0 ? Math.round((occupied / capacity) * 100) : 0;
+
+  seatViewHeaderEl.innerHTML = `
+    <div class="seat-view-meta">
+      <strong>${escapeHtml(bay.name || selectedSeatBayId)}</strong>
+      <span class="hint-text">${escapeHtml(route.name || "Unassigned Route")}</span>
+      ${vehicle ? `<span class="plate-tag">${escapeHtml(vehicle.unitLabel)}</span>` : ""}
+      <span class="pill status-${escapeHtml(status)}">${escapeHtml(formatStatusLabel(status))}</span>
+    </div>
+    <div class="seat-view-summary mono">
+      ${
+        isOutOfService
+          ? `<span class="hint-text">Bay Closed</span>`
+          : !vehicle
+          ? `<span class="hint-text">Waiting for incoming bus</span>`
+          : `<span><b style="color: var(--accent);">${occupied}</b> / ${capacity} filled (${pct}%)</span> &middot; <span style="color: #6ee7b7;">${seatsLeft} open</span>`
+      }
+    </div>
+  `;
+
+  // Build horizontal bus grid: rear bench (left) + 2x2 columns (center) + driver/door (right)
+  const backCount = (capacity - 4) % 4 === 0 ? 4 : 5;
+  const mainCount = Math.max(0, capacity - backCount);
+  const numCols = Math.ceil(mainCount / 4);
+
+  let seatIdx = 0;
+  let backSeatsHtml = "";
+  for (let i = 0; i < backCount; i++) {
+    backSeatsHtml += buildSeatCell(seatIdx++, occupied);
+  }
+
+  let columnsHtml = "";
+  for (let c = 0; c < numCols; c++) {
+    const remaining = capacity - seatIdx;
+    const colSeats = Math.min(4, remaining);
+    const topCount = Math.ceil(colSeats / 2);
+    const botCount = colSeats - topCount;
+
+    let topHtml = "";
+    for (let t = 0; t < topCount; t++) {
+      topHtml += buildSeatCell(seatIdx++, occupied);
+    }
+
+    let botHtml = "";
+    for (let b = 0; b < botCount; b++) {
+      botHtml += buildSeatCell(seatIdx++, occupied);
+    }
+
+    columnsHtml += `
+      <div class="bus-col">
+        <div class="bus-pair">${topHtml}</div>
+        <div class="bus-aisle-gap"></div>
+        <div class="bus-pair">${botHtml}</div>
+      </div>
+    `;
+  }
+
+  const overlayMsg = isOutOfService
+    ? "Bay temporarily closed"
+    : !vehicle
+    ? "No bus currently parked in this bay"
+    : "";
+
+  const steeringWheelSvg = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M12 14v7"/><path d="m10.2 11-7-2.2"/><path d="m13.8 11 7-2.2"/></svg>`;
+
+  busSeatStageEl.innerHTML = `
+    <div class="bus-chassis-scroll">
+      <div class="bus-chassis ${!vehicle || isOutOfService ? "bus-inactive" : ""}">
+        <div class="bus-back-row" aria-label="Rear bench seats">${backSeatsHtml}</div>
+        <div class="bus-columns" aria-label="Main cabin seats">${columnsHtml}</div>
+        <div class="bus-front" aria-label="Driver and entry door">
+          <div class="bus-driver-box" title="Driver">${steeringWheelSvg}<span>Driver</span></div>
+          <div class="bus-door-tag">Entry</div>
+        </div>
+        ${overlayMsg ? `<div class="bus-overlay-msg">${escapeHtml(overlayMsg)}</div>` : ""}
+      </div>
+    </div>
+  `;
 }
 
 function getPathForTrip(trip, route) {
@@ -544,16 +739,26 @@ filterTabsEl.addEventListener("click", (e) => {
   const btn = e.target.closest(".filter-tab");
   if (!btn) return;
   state.filter = btn.dataset.filter;
-  document.querySelectorAll(".filter-tab").forEach((b) => b.classList.remove("active"));
+  document.querySelectorAll("#filter-tabs .filter-tab").forEach((b) => b.classList.remove("active"));
   btn.classList.add("active");
   renderBays();
   renderEnRoute();
+  syncSeatBaySelector();
+  if (currentVisualView === "seats") renderSeatView();
   syncMapRouteLines();
   fitCorridorBounds();
   syncMapBusMarkers();
 });
 
 baysGridEl.addEventListener("click", async (e) => {
+  const seatBtn = e.target.closest("button[data-seat-view-bay]");
+  if (seatBtn) {
+    const bayId = seatBtn.dataset.seatViewBay;
+    setVisualView("seats", bayId);
+    document.getElementById("corridor-map-section")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    return;
+  }
+
   const btn = e.target.closest("button[data-watch-bay]");
   if (!btn) return;
   const bayId = btn.dataset.watchBay;
@@ -583,12 +788,15 @@ if (enRouteGridEl) {
     const locateBtn = e.target.closest("button[data-locate-trip]");
     if (locateBtn) {
       const tripId = locateBtn.dataset.locateTrip;
-      const marker = busMarkers.get(tripId);
-      if (map && marker) {
-        document.getElementById("corridor-map-section")?.scrollIntoView({ behavior: "smooth", block: "center" });
-        map.flyTo(marker.getLatLng(), 13, { duration: 0.7 });
-        marker.openPopup();
-      }
+      setVisualView("map");
+      document.getElementById("corridor-map-section")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      setTimeout(() => {
+        const marker = busMarkers.get(tripId);
+        if (map && marker) {
+          map.flyTo(marker.getLatLng(), 13, { duration: 0.7 });
+          marker.openPopup();
+        }
+      }, 100);
       return;
     }
 
@@ -752,9 +960,7 @@ function formatStatusLabel(status) {
 }
 
 function renderBays() {
-  const bayEntries = Object.entries(state.bays || {})
-    .filter(([, bay]) => state.filter === "all" || bay.routeId === state.filter)
-    .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
+  const bayEntries = getFilteredBayEntries();
 
   if (!bayEntries.length) {
     baysGridEl.innerHTML = `<div class="card hint-text">No loading bays for this route.</div>`;
@@ -800,6 +1006,14 @@ function renderBays() {
             </div>
             <div class="card-header-right">
               <span class="pill status-${escapeHtml(status)}">${escapeHtml(formatStatusLabel(status))}</span>
+              <button
+                type="button"
+                class="btn btn-sm"
+                data-seat-view-bay="${escapeHtml(bayId)}"
+              >
+                ${icons.bus(13)}
+                <span>Seats</span>
+              </button>
               <button
                 type="button"
                 class="btn btn-sm btn-watch ${isWatching ? "is-watching" : ""}"
@@ -1042,6 +1256,8 @@ onValue(
     hasLoadedBays = true;
     state.bays = nextBays;
     renderBays();
+    syncSeatBaySelector();
+    if (currentVisualView === "seats") renderSeatView();
   },
   (err) => {
     badgeEl.textContent = "Offline";
@@ -1056,12 +1272,16 @@ onValue(ref(db, dbPath("routes")), (snap) => {
   renderTelemetry();
   renderBays();
   renderEnRoute();
+  syncSeatBaySelector();
+  if (currentVisualView === "seats") renderSeatView();
   syncMapBusMarkers();
 });
 
 onValue(ref(db, dbPath("vehicles")), (snap) => {
   state.vehicles = snap.val() || {};
   renderBays();
+  syncSeatBaySelector();
+  if (currentVisualView === "seats") renderSeatView();
 });
 
 onValue(ref(db, dbPath("en_route")), (snap) => {

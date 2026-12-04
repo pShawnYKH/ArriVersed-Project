@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#090c11" />
-  <title>ArriVersed | Calamba & Batangas City Bus Departures</title>
+  <title>ArriVersed | Calamba &amp; Batangas City Bus Departures</title>
   <link rel="manifest" href="./manifest.json" />
   <link
     rel="stylesheet"
@@ -20,7 +20,7 @@
         <div class="brand-mark">AV</div>
         <div>
           <h1>ArriVersed</h1>
-          <span>Calamba & Batangas City Departures</span>
+          <span>Calamba &amp; Batangas City Departures</span>
         </div>
       </div>
       <div class="topbar-actions">
@@ -43,7 +43,7 @@
 
     <section class="section">
       <div class="section-header">
-        <h2>Road & Weather</h2>
+        <h2>Road &amp; Weather</h2>
         <span id="telemetry-sync-note" class="hint-text">Checking road conditions...</span>
       </div>
       <div id="telemetry-strip" class="telemetry-strip"></div>
@@ -66,20 +66,44 @@
     <section class="section" id="corridor-map-section">
       <div class="section-header">
         <div>
-          <h2>Live Route Map</h2>
-          <span class="hint-text">Estimated bus positions along SLEX & STAR Tollway</span>
+          <h2 id="visual-section-title">Live Route Map</h2>
+          <span id="visual-section-sub" class="hint-text">Estimated bus positions along SLEX &amp; STAR Tollway</span>
         </div>
         <div class="map-controls">
-          <button id="map-style-btn" class="btn btn-sm" type="button">Dark Map</button>
-          <button id="map-reset-btn" class="btn btn-sm" type="button">Reset View</button>
+          <div class="view-switcher" role="tablist" aria-label="Switch map or seat view">
+            <button type="button" class="btn btn-sm filter-tab active" data-visual-view="map" role="tab" aria-selected="true">Route Map</button>
+            <button type="button" class="btn btn-sm filter-tab" data-visual-view="seats" role="tab" aria-selected="false">Seat View</button>
+          </div>
+          <div id="map-action-controls" class="map-controls">
+            <button id="map-style-btn" class="btn btn-sm" type="button">Dark Map</button>
+            <button id="map-reset-btn" class="btn btn-sm" type="button">Reset View</button>
+          </div>
+          <div id="seat-action-controls" class="map-controls hidden">
+            <select id="seat-bay-select" class="seat-bay-select" aria-label="Select loading bay"></select>
+          </div>
         </div>
       </div>
+
       <div class="card map-card">
-        <div id="corridor-map" class="corridor-map" aria-label="Calamba to Batangas City bus route map"></div>
-        <div class="map-legend">
-          <span><i class="legend-dot dot-terminal"></i> Terminal</span>
-          <span><i class="legend-dot dot-south"></i> Southbound (to Batangas)</span>
-          <span><i class="legend-dot dot-north"></i> Northbound (to Calamba)</span>
+        <!-- Route Map Panel -->
+        <div id="map-view-panel">
+          <div id="corridor-map" class="corridor-map" aria-label="Calamba to Batangas City bus route map"></div>
+          <div class="map-legend">
+            <span><i class="legend-dot dot-terminal"></i> Terminal</span>
+            <span><i class="legend-dot dot-south"></i> Southbound (to Batangas)</span>
+            <span><i class="legend-dot dot-north"></i> Northbound (to Calamba)</span>
+          </div>
+        </div>
+
+        <!-- Bus Seat Visual Panel -->
+        <div id="seat-view-panel" class="hidden">
+          <div id="seat-view-header" class="seat-view-header"></div>
+          <div id="bus-seat-stage" class="bus-seat-stage"></div>
+          <div class="map-legend">
+            <span><i class="legend-seat legend-seat-filled"></i> Occupied</span>
+            <span><i class="legend-seat legend-seat-open"></i> Open Seat</span>
+            <span class="hint-text" style="margin-left: auto;">Visual estimate only (does not show exact occupied seat positions)</span>
+          </div>
         </div>
       </div>
     </section>
@@ -94,7 +118,7 @@
     </section>
 
     <footer class="footer">
-      <span>ArriVersed | Calamba Crossing & Batangas Grand Terminal</span>
+      <span>ArriVersed | Calamba Crossing &amp; Batangas Grand Terminal</span>
       <span>Tap "Notify me" on any bay or bus to follow only that trip.</span>
     </footer>
   </main>

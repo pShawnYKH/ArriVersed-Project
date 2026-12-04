@@ -1736,3 +1736,208 @@ tbody tr:hover {
     white-space: nowrap;
   }
 }
+
+#dispatcher-en-route-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.road-lane-card {
+  padding: 16px 18px;
+}
+
+.road-lane-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.road-lane-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.road-eta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  font-size: 0.78rem;
+  color: var(--text);
+}
+
+.road-eta-chip strong {
+  color: var(--blue);
+}
+
+.road-lane-card.is-northbound .road-eta-chip strong {
+  color: #34d399;
+}
+
+.road-track {
+  position: relative;
+  height: 44px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #0b1018 0%, #121a26 100%);
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+  box-shadow: inset 0 3px 10px rgba(0, 0, 0, 0.55);
+}
+
+.road-dashes {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 50%;
+  height: 2px;
+  transform: translateY(-50%);
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.16) 0 12px,
+    transparent 12px 24px
+  );
+  pointer-events: none;
+}
+
+.road-fill {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc(20px + (100% - 46px) * var(--prog, 0));
+  border-radius: 999px;
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, 0.14) 0 10px,
+      transparent 10px 20px
+    ),
+    linear-gradient(90deg, rgba(37, 99, 235, 0.32), rgba(56, 189, 248, 0.78));
+  background-size: 28px 28px, 100% 100%;
+  animation: roadStripeMove 1.1s linear infinite;
+  transition: width 0.85s linear;
+  pointer-events: none;
+}
+
+.road-lane-card.is-northbound .road-fill {
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, 0.14) 0 10px,
+      transparent 10px 20px
+    ),
+    linear-gradient(90deg, rgba(5, 150, 105, 0.32), rgba(52, 211, 153, 0.82));
+  background-size: 28px 28px, 100% 100%;
+}
+
+.road-bus-marker {
+  position: absolute;
+  top: 50%;
+  left: calc(24px + (100% - 48px) * var(--prog, 0));
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #38bdf8;
+  filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.65));
+  transition: left 0.85s linear;
+  z-index: 2;
+}
+
+.road-lane-card.is-northbound .road-bus-marker {
+  color: #34d399;
+  filter: drop-shadow(0 0 8px rgba(16, 185, 129, 0.65));
+}
+
+.road-bus-marker::after {
+  content: "";
+  position: absolute;
+  left: 34px;
+  top: 54%;
+  width: 22px;
+  height: 12px;
+  transform: translateY(-50%);
+  background: linear-gradient(90deg, rgba(254, 240, 138, 0.48), transparent);
+  clip-path: polygon(0 35%, 100% 0, 100% 100%, 0 65%);
+  pointer-events: none;
+}
+
+.road-bus-svg {
+  display: block;
+  animation: roadBusBounce 0.7s ease-in-out infinite;
+}
+
+.road-track.is-arriving .road-bus-svg,
+.road-track.is-arriving .road-fill {
+  animation: none;
+}
+
+.road-endpoints {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.road-endpoint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.road-node {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.node-start {
+  background: var(--accent);
+}
+
+.node-end {
+  background: var(--green);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.25);
+}
+
+@keyframes roadStripeMove {
+  from {
+    background-position: 0 0, 0 0;
+  }
+  to {
+    background-position: 28px 0, 0 0;
+  }
+}
+
+@keyframes roadBusBounce {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-1.5px);
+  }
+}
+
+@media (max-width: 640px) {
+  .road-lane-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .road-track {
+    height: 40px;
+  }
+}

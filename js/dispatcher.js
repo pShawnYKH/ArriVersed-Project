@@ -642,6 +642,48 @@ if (addBayBtn) {
   });
 }
 
+function getTripProgressMetrics(trip, route) {
+  const anchorTime = Number(trip.progressUpdatedAt || trip.departedAt);
+  const anchorRemainingMins = Number(
+    trip.liveRemainingMinutes ?? trip.etaMinutesAtDeparture ?? route?.etaMinutes ?? 60
+  );
+  const anchorProgress = Math.max(0, Math.min(1, Number(trip.progressPct ?? 0)));
+
+  const elapsedMs = Math.max(0, Date.now() - anchorTime);
+  const totalAnchorMs = anchorRemainingMins * 60 * 1000;
+  const remainingMs = totalAnchorMs - elapsedMs;
+
+  if (remainingMs <= 0) {
+    return { pct: 100, text: "Arriving now" };
+  }
+
+  const intervalRatio = totalAnchorMs > 0 ? Math.min(1, elapsedMs / totalAnchorMs) : 1;
+  const liveProgress = Math.min(0.99, anchorProgress + (1 - anchorProgress) * intervalRatio);
+  const pct = Math.round(liveProgress * 100);
+
+  const totalSec = Math.floor(remainingMs / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+
+  return {
+    pct,
+    text: `${mins}m ${String(secs).padStart(2, "0")}s left`
+  };
+}
+
+const SIDE_BUS_SVG = `
+  <svg class="road-bus-svg" width="38" height="22" viewBox="0 0 40 24" fill="none" aria-hidden="true">
+    <rect x="2" y="3" width="34" height="14" rx="4" fill="currentColor"/>
+    <path d="M27 5.5h5.5a1.5 1.5 0 0 1 1.5 1.5v4h-7v-5.5Z" fill="#090c11" fill-opacity="0.78"/>
+    <rect x="5" y="5.5" width="6" height="4.5" rx="1" fill="#090c11" fill-opacity="0.65"/>
+    <rect x="12.5" y="5.5" width="6" height="4.5" rx="1" fill="#090c11" fill-opacity="0.65"/>
+    <rect x="20" y="5.5" width="5.5" height="4.5" rx="1" fill="#090c11" fill-opacity="0.65"/>
+    <rect x="34.5" y="12.5" width="2.5" height="2.2" rx="1" fill="#fef08a"/>
+    <circle cx="10.5" cy="18" r="3.2" fill="#090c11" stroke="#e2e8f0" stroke-width="1.6"/>
+    <circle cx="29" cy="18" r="3.2" fill="#090c11" stroke="#e2e8f0" stroke-width="1.6"/>
+  </svg>
+`;
+
 function renderEnRoutePanel() {
   if (!enRouteListEl) return;
   const entries = Object.entries(state.en_route || {}).sort(
@@ -656,32 +698,79 @@ function renderEnRoutePanel() {
   enRouteListEl.innerHTML = entries
     .map(([tripId, trip]) => {
       const route = state.routes[trip.routeId] || {};
-      const remainingMs = getTripRemainingMs(trip, route);
-      const minsLeft = Math.max(0, Math.ceil(remainingMs / 60000));
-      const destLabel = formatTerminalName(trip.destTerminal);
+      const fallbackTerminals = getRouteTerminals(trip.routeId, route);
+      const originLabel = formatTerminalName(trip.originTerminal || fallbackTerminals.origin);
+      const destLabel = formatTerminalName(trip.destTerminal || fallbackTerminals.dest);
+      const isNorth =
+        trip.routeId === "batangas_to_calamba" ||
+        route.direction === "northbound" ||
+        (trip.originTerminal || fallbackTerminals.origin) === "batangas";
+      const metrics = getTripProgressMetrics(trip, route);
+      const prog = (metrics.pct / 100).toFixed(4);
 
       return `
-        <div class="card">
-          <div class="card-header">
+        <div class="card road-lane-card ${isNorth ? "is-northbound" : "is-southbound"}" data-road-trip="${escapeHtml(tripId)}">
+          <div class="road-lane-top">
             <div>
-              <div class="card-title">${escapeHtml(trip.vehicleLabel || "Bus")}</div>
-              <div class="card-sub">${escapeHtml(trip.routeName || "Route")} &middot; Left ${formatTime(trip.departedAt)}</div>
+              <div class="card-title-row">
+                <span class="card-title">${escapeHtml(trip.vehicleLabel || "Bus")}</span>
+                <span class="pill status-DEPARTED">On Road</span>
+              </div>
+              <div class="card-sub">
+                ${escapeHtml(trip.routeName || route.name || "Route")} &middot; Left ${formatTime(trip.departedAt)} &middot; ${trip.passengers ?? 0} / ${trip.capacity ?? 45} pax
+              </div>
             </div>
-            <span class="pill status-DEPARTED">On Road</span>
+            <div class="road-lane-actions">
+              <div class="road-eta-chip mono">
+                <strong data-road-pct>${metrics.pct}%</strong>
+                <span class="hint-text">&middot;</span>
+                <span data-road-eta>${escapeHtml(metrics.text)}</span>
+              </div>
+              <button class="btn btn-success btn-sm" data-arrive-trip="${escapeHtml(tripId)}">
+                Confirm Arrival at ${escapeHtml(destLabel)}
+              </button>
+            </div>
           </div>
-          <div class="hint-text" style="margin-bottom: 10px;">
-            ~${minsLeft} min left to ${escapeHtml(destLabel)} &middot; ${trip.passengers ?? 0} passengers
+
+          <div class="road-track ${metrics.pct >= 100 ? "is-arriving" : ""}" data-road-track style="--prog: ${prog};">
+            <div class="road-dashes" aria-hidden="true"></div>
+            <div class="road-fill" aria-hidden="true"></div>
+            <div class="road-bus-marker" title="${escapeHtml(trip.vehicleLabel || "Bus")} (${metrics.pct}%)">
+              ${SIDE_BUS_SVG}
+            </div>
           </div>
-          <div class="control-row">
-            <button class="btn btn-success btn-sm" data-arrive-trip="${escapeHtml(tripId)}">
-              Confirm Arrival at ${escapeHtml(destLabel)}
-            </button>
+
+          <div class="road-endpoints">
+            <span class="road-endpoint"><i class="road-node node-start"></i>${escapeHtml(originLabel)}</span>
+            <span class="road-endpoint">${escapeHtml(destLabel)}<i class="road-node node-end"></i></span>
           </div>
         </div>
       `;
     })
     .join("");
 }
+
+setInterval(() => {
+  if (!enRouteListEl) return;
+  enRouteListEl.querySelectorAll("[data-road-trip]").forEach((card) => {
+    const tripId = card.dataset.roadTrip;
+    const trip = state.en_route[tripId];
+    if (!trip) return;
+    const route = state.routes[trip.routeId] || {};
+    const metrics = getTripProgressMetrics(trip, route);
+
+    const track = card.querySelector("[data-road-track]");
+    const pctEl = card.querySelector("[data-road-pct]");
+    const etaEl = card.querySelector("[data-road-eta]");
+
+    if (track) {
+      track.style.setProperty("--prog", (metrics.pct / 100).toFixed(4));
+      track.classList.toggle("is-arriving", metrics.pct >= 100);
+    }
+    if (pctEl) pctEl.textContent = `${metrics.pct}%`;
+    if (etaEl) etaEl.textContent = metrics.text;
+  });
+}, 1000);
 
 async function completeEnRouteTrip(tripId) {
   if (completingTrips.has(tripId)) return;

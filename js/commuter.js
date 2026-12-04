@@ -42,7 +42,6 @@ function updateClock() {
 setInterval(updateClock, 1000);
 updateClock();
 
-// Notification button setup
 function syncNotifyButton() {
   if (!notifyBtn) return;
   const status = getNotificationStatus();
@@ -130,18 +129,35 @@ function renderTelemetry() {
 
 function getCountdownText(bay, route) {
   if (bay.status !== "DEPARTED" || !bay.departedAt) return "";
-  const etaMins = Number(bay.etaMinutesAtDeparture || route?.etaMinutes || 60);
-  const arrivalMs = bay.departedAt + etaMins * 60 * 1000;
-  const remainingMs = arrivalMs - Date.now();
+
+  const anchorTime = Number(bay.progressUpdatedAt || bay.departedAt);
+  const anchorRemainingMins = Number(
+    bay.liveRemainingMinutes ?? bay.etaMinutesAtDeparture ?? route?.etaMinutes ?? 60
+  );
+  const anchorProgress = Math.max(0, Math.min(1, Number(bay.progressPct ?? 0)));
+
+  const elapsedSinceAnchorMs = Math.max(0, Date.now() - anchorTime);
+  const totalAnchorMs = anchorRemainingMins * 60 * 1000;
+  const remainingMs = totalAnchorMs - elapsedSinceAnchorMs;
 
   if (remainingMs <= 0) {
-    return "Arrived at Destination";
+    return "Arrived at Destination (100%)";
   }
+
+  const intervalRatio = totalAnchorMs > 0 ? Math.min(1, elapsedSinceAnchorMs / totalAnchorMs) : 1;
+  const liveProgress = Math.min(0.99, anchorProgress + (1 - anchorProgress) * intervalRatio);
+  const pctText = Math.round(liveProgress * 100);
+
+  const distKm = Number(route?.distanceKm || 0);
+  const kmText = distKm > 0 ? ` (${(liveProgress * distKm).toFixed(1)} / ${distKm} km)` : "";
 
   const totalSec = Math.floor(remainingMs / 1000);
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
-  return `En Route - Est. Arrival in ${mins}m ${String(secs).padStart(2, "0")}s`;
+  const syncedTag =
+    bay.progressUpdatedAt && bay.progressUpdatedAt > bay.departedAt ? " | Traffic Synced" : "";
+
+  return `En Route ${pctText}%${kmText} | Est. Arrival in ${mins}m ${String(secs).padStart(2, "0")}s${syncedTag}`;
 }
 
 function renderBays() {
@@ -224,7 +240,6 @@ function checkBayNotifications(nextBays) {
     const prev = prevBays[bayId];
     if (!prev) continue;
 
-    // Respect active route filter when notifying commuters
     if (state.filter !== "all" && bay.routeId !== state.filter) continue;
 
     const bayName = bay.name || bayId;
@@ -267,7 +282,6 @@ function checkBayNotifications(nextBays) {
       continue;
     }
 
-    // Low-seat threshold alert (drops to 5 or fewer while boarding)
     if (bay.status === "BOARDING" && prevLeft > 5 && nextLeft <= 5 && nextLeft > 0) {
       sendTransitNotification({
         title: `Low Seats on ${bayName}`,
@@ -279,7 +293,6 @@ function checkBayNotifications(nextBays) {
   }
 }
 
-// Tick departed bus countdowns every second without re-rendering full DOM
 setInterval(() => {
   document.querySelectorAll("[data-countdown-bay]").forEach((el) => {
     const bayId = el.dataset.countdownBay;
@@ -290,7 +303,6 @@ setInterval(() => {
   });
 }, 1000);
 
-// Live Firebase Listeners
 onValue(
   ref(db, dbPath("bays")),
   (snap) => {

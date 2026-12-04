@@ -12,13 +12,11 @@ export async function initNotifications() {
 
 export function getNotificationStatus() {
   if (!("Notification" in window)) return "unsupported";
-  return Notification.permission; // "default", "granted", or "denied"
+  return Notification.permission;
 }
 
 export async function enableNotifications() {
   await initNotifications();
-
-  // Warm up audio chime on the user's tap (required by mobile browsers)
   playAlertChime();
 
   if (!("Notification" in window)) {
@@ -41,14 +39,12 @@ export async function enableNotifications() {
 }
 
 export async function sendTransitNotification({ title, body, tag = "arriversed-alert", level = "info" }) {
-  // 1. Always show mobile-friendly in-app banner + sound + phone vibration
   showInAppToast(title, body, level);
   playAlertChime();
   if (navigator.vibrate) {
     navigator.vibrate([180, 80, 180]);
   }
 
-  // 2. Fire native OS notification (works on Android Chrome via SW and on Desktop)
   if (!("Notification" in window) || Notification.permission !== "granted") return;
 
   const uniqueTag = `${tag}-${Date.now()}`;

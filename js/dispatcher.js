@@ -6,6 +6,7 @@ import {
 import {
   ref,
   onValue,
+  get,
   update,
   set,
   remove,
@@ -354,6 +355,10 @@ baysGridEl.addEventListener("click", async (e) => {
       status: btn.dataset.status,
       departedAt: null,
       etaMinutesAtDeparture: null,
+      progressPct: null,
+      progressUpdatedAt: null,
+      liveRemainingMinutes: null,
+      liveTotalEtaMinutes: null,
       lastUpdated: Date.now()
     });
   } else if (action === "depart") {
@@ -362,15 +367,17 @@ baysGridEl.addEventListener("click", async (e) => {
     const now = Date.now();
     const etaMins = Number(route.etaMinutes || 60);
 
-    // 1. Mark bay as departed for commuter live arrival countdown
     await update(ref(db, dbPath(`bays/${bayId}`)), {
       status: "DEPARTED",
       departedAt: now,
       etaMinutesAtDeparture: etaMins,
+      progressPct: 0,
+      progressUpdatedAt: now,
+      liveRemainingMinutes: etaMins,
+      liveTotalEtaMinutes: etaMins,
       lastUpdated: now
     });
 
-    // 2. Append permanent trip log entry
     await push(ref(db, dbPath("trip_logs")), {
       departedAt: now,
       bayId,
@@ -416,12 +423,64 @@ aiStopBtn.addEventListener("click", () => {
   aiStopBtn.disabled = true;
 });
 
+// Progress-Weighted Live Traffic ETA Sync for Departed Buses
+async function syncDepartedBaysEta() {
+  const [routesSnap, baysSnap] = await Promise.all([
+    get(ref(db, dbPath("routes"))),
+    get(ref(db, dbPath("bays")))
+  ]);
+
+  const latestRoutes = routesSnap.val() || {};
+  const latestBays = baysSnap.val() || {};
+  const now = Date.now();
+  const updates = [];
+
+  for (const [bayId, bay] of Object.entries(latestBays)) {
+    if (bay.status !== "DEPARTED" || !bay.departedAt) continue;
+    const route = latestRoutes[bay.routeId];
+    if (!route || !route.etaMinutes) continue;
+
+    const prevUpdated = Number(bay.progressUpdatedAt || bay.departedAt);
+    const prevRemaining = Number(
+      bay.liveRemainingMinutes ?? bay.etaMinutesAtDeparture ?? route.etaMinutes
+    );
+    const prevProgress = Math.max(0, Math.min(1, Number(bay.progressPct ?? 0)));
+    const elapsedMins = Math.max(0, (now - prevUpdated) / 60000);
+
+    let newProgress = prevProgress;
+    if (prevRemaining > 0) {
+      const coveredOfRemaining = Math.min(1, elapsedMins / prevRemaining);
+      newProgress = Math.min(1, prevProgress + (1 - prevProgress) * coveredOfRemaining);
+    } else {
+      newProgress = 1;
+    }
+
+    const newRouteEta = Number(route.etaMinutes);
+    const newRemainingMins = Math.max(0, (1 - newProgress) * newRouteEta);
+
+    updates.push(
+      update(ref(db, dbPath(`bays/${bayId}`)), {
+        progressPct: Number(newProgress.toFixed(4)),
+        progressUpdatedAt: now,
+        liveRemainingMinutes: Number(newRemainingMins.toFixed(2)),
+        liveTotalEtaMinutes: newRouteEta,
+        lastUpdated: now
+      })
+    );
+  }
+
+  if (updates.length) {
+    await Promise.all(updates);
+  }
+}
+
 // Telemetry Sync
 async function runTelemetrySync() {
   syncTelemetryBtn.disabled = true;
   telemetryStatusEl.textContent = "Syncing TomTom traffic and Open-Meteo weather...";
   try {
     const notes = await syncAllRoutesTelemetry(state.routes);
+    await syncDepartedBaysEta();
     telemetryStatusEl.textContent = `Last sync (${formatTime(Date.now())}): ${notes.join(" | ")}`;
   } catch (err) {
     telemetryStatusEl.textContent = `Telemetry sync error: ${err.message}`;

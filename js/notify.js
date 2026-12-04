@@ -51,25 +51,29 @@ export async function sendTransitNotification({ title, body, tag = "arriversed-a
   // 2. Fire native OS notification (works on Android Chrome via SW and on Desktop)
   if (!("Notification" in window) || Notification.permission !== "granted") return;
 
+  const uniqueTag = `${tag}-${Date.now()}`;
   const options = {
     body,
-    tag,
+    tag: uniqueTag,
     renotify: true,
-    vibrate: [180, 80, 180]
+    silent: false,
+    vibrate: [200, 100, 200]
   };
 
   try {
-    const reg = swRegistration || (await navigator.serviceWorker?.getRegistration());
-    if (reg && typeof reg.showNotification === "function") {
-      await reg.showNotification(title, options);
-      return;
+    if ("serviceWorker" in navigator) {
+      const reg = (await navigator.serviceWorker.ready) || swRegistration;
+      if (reg && typeof reg.showNotification === "function") {
+        await reg.showNotification(title, options);
+        return;
+      }
     }
   } catch (err) {
     console.warn("SW notification fallback:", err);
   }
 
   try {
-    new Notification(title, { body, tag });
+    new Notification(title, { body, tag: uniqueTag });
   } catch (err) {
     console.warn("Direct Notification API unavailable on this device:", err);
   }

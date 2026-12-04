@@ -28,7 +28,7 @@ const mapResetBtn = document.getElementById("map-reset-btn");
 const STORAGE_BAYS = "arriversed_watch_bays";
 const STORAGE_TRIPS = "arriversed_watch_trips";
 
-const ROUTE_GEOMETRY_CACHE_KEY = "arriversed_osrm_corridor_v1";
+const ROUTE_GEOMETRY_CACHE_KEY = "arriversed_osrm_corridor_v2";
 
 // Fallback waypoints if OSRM is unreachable
 let SOUTHBOUND_PATH = [
@@ -89,7 +89,6 @@ let currentMapTheme = "street";
 const busMarkers = new Map();
 
 async function loadRoadSnappedCorridor(routeLine) {
-  // 1. Try cached road geometry first for instant load
   try {
     const cached = JSON.parse(localStorage.getItem(ROUTE_GEOMETRY_CACHE_KEY) || "null");
     if (Array.isArray(cached) && cached.length > 20) {
@@ -100,12 +99,17 @@ async function loadRoadSnappedCorridor(routeLine) {
       return;
     }
   } catch {
-    // Ignore cache parse errors
   }
 
-  // 2. Fetch exact SLEX & STAR Tollway road curves from OSRM (lng,lat order)
   const osrmUrl =
-    "https://router.project-osrm.org/route/v1/driving/121.1566,14.2059;121.0617,13.7885?overview=full&geometries=geojson";
+    "https://router.project-osrm.org/route/v1/driving/" +
+    "121.1566,14.2059;" + // Calamba Crossing Terminal
+    "121.1445,14.1560;" + // Sto. Tomas STAR Tollway entry
+    "121.1490,14.0750;" + // STAR Tollway Tanauan / Malvar stretch
+    "121.1430,13.9450;" + // STAR Tollway Lipa bypass (stays on expressway)
+    "121.1120,13.8680;" + // STAR Tollway Ibaan / San Jose stretch
+    "121.0617,13.7885" +  // Batangas City Grand Terminal
+    "?overview=full&geometries=geojson";
 
   try {
     const res = await fetch(osrmUrl);
@@ -125,7 +129,6 @@ async function loadRoadSnappedCorridor(routeLine) {
     try {
       localStorage.setItem(ROUTE_GEOMETRY_CACHE_KEY, JSON.stringify(latLngs));
     } catch {
-      // Ignore storage quota errors
     }
   } catch (err) {
     console.warn("Using fallback corridor path:", err);

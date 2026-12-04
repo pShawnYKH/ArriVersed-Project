@@ -113,7 +113,10 @@
       <section class="section">
         <div class="section-header">
           <h2>Loading Bays</h2>
-          <button id="sync-telemetry-btn" class="btn btn-primary btn-sm">Refresh Road & Weather</button>
+          <div class="map-controls">
+            <button id="add-bay-btn" type="button" class="btn btn-success btn-sm">+ Add Bay</button>
+            <button id="sync-telemetry-btn" type="button" class="btn btn-primary btn-sm">Refresh Road &amp; Weather</button>
+          </div>
         </div>
         <p id="telemetry-status" class="hint-text" style="margin-bottom: 12px;">
           Traffic and weather refresh automatically every 5 minutes.
@@ -132,7 +135,7 @@
         </div>
       </section>
 
-      <!-- Camera Passenger Counter (untouched DOM hooks for ai-vision.js) -->
+      <!-- Camera Passenger Counter -->
       <section class="section">
         <div class="section-header">
           <h2>Camera Passenger Counter</h2>
@@ -147,19 +150,94 @@
             <div>
               <label for="ai-autosync">Seat Sync Mode</label>
               <select id="ai-autosync">
-                <option value="on">Auto-update bay count (2s hold)</option>
+                <option value="on">Auto-update bay count</option>
                 <option value="off">Preview only (manual buttons)</option>
               </select>
             </div>
-            <div class="control-row" style="margin-top: 0;">
-              <button id="ai-start-btn" class="btn btn-success">Start Camera</button>
-              <button id="ai-stop-btn" class="btn btn-danger" disabled>Stop</button>
+            <div>
+              <label for="ai-mode">Counting Mode</label>
+              <select id="ai-mode">
+                <option value="count">People in view (2s hold)</option>
+                <option value="line">Entry / Exit walk-through (+1 / -1)</option>
+              </select>
             </div>
+            <div>
+              <label for="ai-quality">Detection Quality</label>
+              <select id="ai-quality">
+                <option value="320">Fast</option>
+                <option value="480" selected>Balanced</option>
+                <option value="640">Accurate (slower)</option>
+              </select>
+            </div>
+            <div class="control-row" style="margin-top: 0;">
+              <button id="ai-start-btn" type="button" class="btn btn-success">Start Camera</button>
+              <button id="ai-stop-btn" type="button" class="btn btn-danger" disabled>Stop</button>
+            </div>
+          </div>
+
+          <div id="ai-line-controls" class="form-grid hidden" style="align-items: end;">
+            <div>
+              <label for="ai-direction">Which way is IN?</label>
+              <select id="ai-direction">
+                <option value="down">Moving down the screen = IN</option>
+                <option value="up">Moving up the screen = IN</option>
+                <option value="right">Moving right across the screen = IN</option>
+                <option value="left">Moving left across the screen = IN</option>
+                <option value="closer">Coming closer to the camera = IN</option>
+                <option value="away">Moving away from the camera = IN</option>
+              </select>
+            </div>
+            <div>
+              <label for="ai-travel">Movement needed: <span id="ai-travel-label" class="mono">25%</span></label>
+              <input id="ai-travel" type="range" min="10" max="60" value="25" />
+            </div>
+            <div class="control-row" style="margin-top: 0;">
+              <button type="button" id="ai-reset-tally" class="btn btn-sm">Reset Tally</button>
+              <button type="button" id="ai-test-in" class="btn btn-sm btn-success">Test IN +1</button>
+              <button type="button" id="ai-test-out" class="btn btn-sm btn-danger">Test OUT -1</button>
+            </div>
+          </div>
+
+          <div id="ai-line-hint" class="hint-text hidden" style="margin-bottom: 10px;">
+            Each person gets an orange trail on the video. Moving far enough in the IN direction counts +1; moving the opposite way counts -1.
           </div>
 
           <div class="ai-viewport">
             <video id="ai-video" playsinline muted></video>
             <canvas id="ai-canvas"></canvas>
+            <div class="ai-count-overlay" aria-live="polite">
+              <span id="ai-live-count" class="ai-count-num mono">0</span>
+              <span class="ai-count-label">in view</span>
+            </div>
+          </div>
+
+          <div id="ai-target-info" class="hint-text" style="margin-top: 12px;" aria-live="polite"></div>
+
+          <div class="ai-stats">
+            <div>
+              <div class="kpi-label">Live Detection</div>
+              <div id="ai-live-count-2" class="kpi-value">--</div>
+            </div>
+            <div id="ai-stable-box">
+              <div class="kpi-label">Stable Count</div>
+              <div id="ai-stable-count" class="kpi-value">--</div>
+            </div>
+            <div id="ai-tally-box" class="hidden">
+              <div class="kpi-label">Boarded (IN)</div>
+              <div id="ai-in-count" class="kpi-value" style="color: #6ee7b7;">0</div>
+            </div>
+            <div id="ai-tally-box-out" class="hidden">
+              <div class="kpi-label">Got Off (OUT)</div>
+              <div id="ai-out-count" class="kpi-value" style="color: #fca5a5;">0</div>
+            </div>
+            <div id="ai-tally-box-net" class="hidden">
+              <div class="kpi-label">Net Change</div>
+              <div id="ai-net-count" class="kpi-value">0</div>
+            </div>
+          </div>
+
+          <div id="ai-log" class="ai-log mono" aria-live="polite">
+            <div class="hint-text">Live counting events will appear here.</div>
           </div>
         </div>
       </section>
@@ -167,7 +245,7 @@
       <!-- Fleet & Routes -->
       <section class="section">
         <div class="section-header">
-          <h2>Fleet & Routes</h2>
+          <h2>Fleet &amp; Routes</h2>
         </div>
         <div class="grid-2">
           <div class="card">
@@ -196,7 +274,7 @@
             <div class="table-wrap" style="margin-top: 14px;">
               <table>
                 <thead>
-                  <tr><th>ID</th><th>Bus & Status</th><th>Plate</th><th>Seats</th><th></th></tr>
+                  <tr><th>ID</th><th>Bus &amp; Status</th><th>Plate</th><th>Seats</th><th></th></tr>
                 </thead>
                 <tbody id="vehicles-tbody"></tbody>
               </table>
@@ -250,7 +328,27 @@
       <section class="section">
         <div class="section-header">
           <h2>Dispatch Log</h2>
-          <button id="export-csv-btn" class="btn btn-success btn-sm">Download CSV</button>
+          <button id="export-csv-btn" type="button" class="btn btn-success btn-sm">Download CSV</button>
+        </div>
+        <div class="card" style="margin-bottom: 14px;">
+          <h3 id="log-form-title" style="margin-bottom: 10px;">Add Trip Log (manual entry)</h3>
+          <form id="log-form">
+            <input type="hidden" id="log-id" />
+            <div class="form-grid">
+              <div><label for="log-time">Time Left</label><input id="log-time" type="datetime-local" /></div>
+              <div><label for="log-bay">Bay</label><input id="log-bay" required placeholder="Bay 01" /></div>
+              <div><label for="log-route">Route</label><input id="log-route" required placeholder="Calamba to Batangas City" /></div>
+              <div><label for="log-bus">Bus</label><input id="log-bus" required placeholder="JAPS #206 (NDF-9012)" /></div>
+              <div><label for="log-pax">Passengers</label><input id="log-pax" type="number" min="0" required value="0" /></div>
+              <div><label for="log-cap">Capacity</label><input id="log-cap" type="number" min="1" required value="45" /></div>
+              <div><label for="log-eta">ETA (mins)</label><input id="log-eta" type="number" min="0" value="60" /></div>
+              <div><label for="log-weather">Weather</label><input id="log-weather" placeholder="29C Clear Sky" /></div>
+            </div>
+            <div class="control-row" style="margin-top: 4px;">
+              <button type="submit" class="btn btn-primary btn-sm">Save Log</button>
+              <button type="button" id="log-cancel" class="btn btn-sm hidden">Cancel Edit</button>
+            </div>
+          </form>
         </div>
         <div class="card table-wrap">
           <table>
@@ -263,10 +361,11 @@
                 <th>Load</th>
                 <th>ETA</th>
                 <th>Weather</th>
+                <th></th>
               </tr>
             </thead>
             <tbody id="logs-tbody">
-              <tr><td colspan="7" class="hint-text">No trips dispatched yet.</td></tr>
+              <tr><td colspan="8" class="hint-text">No trips dispatched yet.</td></tr>
             </tbody>
           </table>
         </div>

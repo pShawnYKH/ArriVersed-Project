@@ -21,7 +21,6 @@ const WMO_CODES = {
   96: "Thunderstorm w/ Hail"
 };
 
-// Manually traced southbound corridor: Calamba to Batangas City
 export const SOUTHBOUND_CORRIDOR = [
   [14.185140857283617, 121.13634885537006],
   [14.185143377790308, 121.1366110091106],
@@ -99,7 +98,6 @@ export const SOUTHBOUND_CORRIDOR = [
   [13.789635543128092, 121.06193848891867]
 ];
 
-// Manually traced northbound corridor: Batangas City to Calamba
 export const NORTHBOUND_CORRIDOR = [
   [13.789229943662233, 121.06285286654287],
   [13.789090953765163, 121.06318858642094],
@@ -255,7 +253,7 @@ async function fetchOpenMeteo(lat, lng) {
 }
 
 async function fetchTomTom(originLat, originLng, destLat, destLng, corridor = null) {
-  if (!TOMTOM_API_KEY || TOMTOM_API_KEY.includes("PASTE_YOUR")) {
+  if (!TOMTOM_API_KEY || TOMTOM_API_KEY.includes("PASTE_YOUR") || TOMTOM_API_KEY.includes("YOUR_TOMTOM")) {
     return null;
   }
 

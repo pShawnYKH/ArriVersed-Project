@@ -16,42 +16,55 @@ import { db, auth, dbPath, escapeHtml, formatTime } from "./firebase-init.js";
 import { syncAllRoutesTelemetry } from "./telemetry.js";
 import { AIVisionCounter } from "./ai-vision.js";
 
-// DOM Elements
-const authSection = document.getElementById("auth-section");
-const dashboardSection = document.getElementById("dashboard-section");
-const loginForm = document.getElementById("login-form");
-const loginError = document.getElementById("login-error");
-const operatorEmailEl = document.getElementById("operator-email");
-const logoutBtn = document.getElementById("logout-btn");
+const $ = (id) => document.getElementById(id);
 
-const kpiTripsEl = document.getElementById("kpi-trips");
-const kpiPassengersEl = document.getElementById("kpi-passengers");
-const kpiLoadEl = document.getElementById("kpi-load");
-const kpiActiveBaysEl = document.getElementById("kpi-active-bays");
+const authSection = $("auth-section");
+const dashboardSection = $("dashboard-section");
+const loginForm = $("login-form");
+const loginError = $("login-error");
+const operatorEmailEl = $("operator-email");
+const logoutBtn = $("logout-btn");
 
-const alertForm = document.getElementById("alert-form");
-const alertLevelEl = document.getElementById("alert-level");
-const alertMessageEl = document.getElementById("alert-message");
-const alertClearBtn = document.getElementById("alert-clear-btn");
-const alertCurrentStatusEl = document.getElementById("alert-current-status");
+const kpiTripsEl = $("kpi-trips");
+const kpiPassengersEl = $("kpi-passengers");
+const kpiLoadEl = $("kpi-load");
+const kpiActiveBaysEl = $("kpi-active-bays");
 
-const baysGridEl = document.getElementById("dispatcher-bays-grid");
-const enRouteListEl = document.getElementById("dispatcher-en-route-grid");
-const syncTelemetryBtn = document.getElementById("sync-telemetry-btn");
-const telemetryStatusEl = document.getElementById("telemetry-status");
+const alertForm = $("alert-form");
+const alertLevelEl = $("alert-level");
+const alertMessageEl = $("alert-message");
+const alertClearBtn = $("alert-clear-btn");
+const alertCurrentStatusEl = $("alert-current-status");
 
-const aiBaySelect = document.getElementById("ai-bay-select");
-const aiAutoSync = document.getElementById("ai-autosync");
-const aiStartBtn = document.getElementById("ai-start-btn");
-const aiStopBtn = document.getElementById("ai-stop-btn");
-const aiStatusEl = document.getElementById("ai-status");
+const baysGridEl = $("dispatcher-bays-grid");
+const addBayBtn = $("add-bay-btn");
+const enRouteListEl = $("dispatcher-en-route-grid");
+const syncTelemetryBtn = $("sync-telemetry-btn");
+const telemetryStatusEl = $("telemetry-status");
 
-const vehicleForm = document.getElementById("vehicle-form");
-const vehiclesTbody = document.getElementById("vehicles-tbody");
-const routeForm = document.getElementById("route-form");
-const routesTbody = document.getElementById("routes-tbody");
-const logsTbody = document.getElementById("logs-tbody");
-const exportCsvBtn = document.getElementById("export-csv-btn");
+const aiBaySelect = $("ai-bay-select");
+const aiAutoSync = $("ai-autosync");
+const aiModeSelect = $("ai-mode");
+const aiQualitySelect = $("ai-quality");
+const aiDirectionSelect = $("ai-direction");
+const aiTravelInput = $("ai-travel");
+const aiTravelLabel = $("ai-travel-label");
+const aiStartBtn = $("ai-start-btn");
+const aiStopBtn = $("ai-stop-btn");
+const aiResetTallyBtn = $("ai-reset-tally");
+const aiTestInBtn = $("ai-test-in");
+const aiTestOutBtn = $("ai-test-out");
+const aiStatusEl = $("ai-status");
+
+const vehicleForm = $("vehicle-form");
+const vehiclesTbody = $("vehicles-tbody");
+const routeForm = $("route-form");
+const routesTbody = $("routes-tbody");
+const logForm = $("log-form");
+const logFormTitle = $("log-form-title");
+const logCancelBtn = $("log-cancel");
+const logsTbody = $("logs-tbody");
+const exportCsvBtn = $("export-csv-btn");
 
 let state = {
   bays: {},
@@ -65,24 +78,144 @@ let state = {
 let listenersAttached = false;
 let telemetryTimer = null;
 let autoArrivalTimer = null;
+let stableCount = null;
 const completingTrips = new Set();
+const lastOcc = {};
 
-// Initialize Camera Counter
+function safeId(raw) {
+  return String(raw || "").trim().replace(/[^A-Za-z0-9_-]+/g, "_");
+}
+
+function toDatetimeLocal(ts) {
+  const d = new Date(ts - new Date(ts).getTimezoneOffset() * 60000);
+  return d.toISOString().slice(0, 16);
+}
+
+function logAi(text, cls = "warn") {
+  const box = $("ai-log");
+  if (!box) return;
+  if (box.querySelector(".hint-text")) box.innerHTML = "";
+  const d = document.createElement("div");
+  d.className = "log-" + cls;
+  d.textContent = `${new Date().toLocaleTimeString()}  ${text}`;
+  box.prepend(d);
+  while (box.children.length > 30) box.lastChild.remove();
+}
+
+function updateAiTarget() {
+  const el = $("ai-target-info");
+  if (!el || !aiBaySelect) return;
+  const b = state.bays[aiBaySelect.value];
+  if (!b) {
+    el.className = "error-text";
+    el.textContent = "No target bay selected.";
+    return;
+  }
+  const v = state.vehicles[b.vehicleId];
+  const occ = Number(b.occupiedSeats ?? 0);
+  if (!v) {
+    el.className = "error-text";
+    el.textContent = `${b.name || aiBaySelect.value} has no vehicle assigned. Assign a vehicle on its bay card so passengers can be counted.`;
+    return;
+  }
+  el.className = "hint-text";
+  el.innerHTML = `Target: <b>${escapeHtml(b.name || aiBaySelect.value)}</b> &middot; ${escapeHtml(v.unitLabel)} &middot; <b>${occ} / ${escapeHtml(v.capacity)}</b> on board &middot; ${escapeHtml(formatStatusLabel(b.status || "QUEUED"))}`;
+}
+
+async function applyStable() {
+  if (aiModeSelect && aiModeSelect.value === "line") return;
+  if (stableCount === null || !aiBaySelect) return;
+  const bayId = aiBaySelect.value;
+  const b = state.bays[bayId];
+  if (!b) return;
+  if (b.status === "OUT_OF_SERVICE") {
+    return logAi(`${b.name || bayId} is closed (OUT OF SERVICE)`, "warn");
+  }
+  if (aiAutoSync && aiAutoSync.value !== "on") return;
+  const v = state.vehicles[b.vehicleId];
+  if (!v) {
+    logAi(`Count ${stableCount} not applied: ${b.name || bayId} has no vehicle assigned`, "warn");
+    return;
+  }
+  if (b.manualLock) {
+    logAi(`Count ${stableCount} not applied: ${b.name || bayId} is MANUAL LOCKED`, "warn");
+    return;
+  }
+  const cap = Number(v.capacity || 45);
+  const clamped = Math.max(0, Math.min(cap, Math.round(stableCount)));
+  if (Number(b.occupiedSeats ?? 0) === clamped) return;
+
+  await setBaySeats(bayId, clamped, "AI");
+  logAi(`Stable count ${stableCount} -> ${b.name || bayId}: ${clamped} / ${cap}`, "in");
+}
+
+async function applyCross(dir) {
+  if (!aiBaySelect) return;
+  const bayId = aiBaySelect.value;
+  const tag = dir === "in" ? "IN +1" : "OUT -1";
+  const b = state.bays[bayId];
+  if (!b) return logAi(`${tag} ignored: no target bay`, "warn");
+  if (b.status === "OUT_OF_SERVICE") {
+    return logAi(`${tag} ignored: ${b.name || bayId} is closed (OUT OF SERVICE)`, "warn");
+  }
+  if (aiAutoSync && aiAutoSync.value !== "on") {
+    return logAi(`${tag} (preview only, bay not changed)`, "warn");
+  }
+  const v = state.vehicles[b.vehicleId];
+  const before = Number(b.occupiedSeats ?? 0);
+  if (!v) return logAi(`${tag} ignored: ${b.name || bayId} has no vehicle assigned`, "warn");
+  const cap = Number(v.capacity || 45);
+  if (dir === "in" && before >= cap) {
+    return logAi(`IN ignored: ${b.name || bayId} is full (${before}/${cap})`, "warn");
+  }
+  if (dir === "out" && before <= 0) {
+    return logAi(`OUT ignored: ${b.name || bayId} is already empty.`, "warn");
+  }
+  const after = Math.max(0, Math.min(cap, before + (dir === "in" ? 1 : -1)));
+  await setBaySeats(bayId, after, "AI");
+  logAi(`${tag} -> ${b.name || bayId}: ${after} / ${cap}`, dir);
+}
+
 const aiCounter = new AIVisionCounter({
-  videoEl: document.getElementById("ai-video"),
-  canvasEl: document.getElementById("ai-canvas"),
+  videoEl: $("ai-video"),
+  canvasEl: $("ai-canvas"),
   onStatus: (msg) => {
+    if (!aiStatusEl) return;
     aiStatusEl.textContent = msg;
+    aiStatusEl.className = `pill ${
+      /error/i.test(msg) ? "status-FULL" : aiCounter.running ? "status-BOARDING" : "status-QUEUED"
+    }`;
+  },
+  onCount: (n) => {
+    const val = n === null ? "--" : String(n);
+    if ($("ai-live-count")) $("ai-live-count").textContent = val;
+    if ($("ai-live-count-2")) $("ai-live-count-2").textContent = val;
   },
   onStableCount: async (count) => {
-    if (aiAutoSync.value !== "on") return;
-    const bayId = aiBaySelect.value;
-    if (!bayId || !state.bays[bayId]) return;
-    await setBaySeats(bayId, count);
+    stableCount = count;
+    if ($("ai-stable-count")) $("ai-stable-count").textContent = String(count);
+    await applyStable();
+  },
+  onCross: async (dir) => {
+    await applyCross(dir);
+  },
+  onTally: (ins, outs) => {
+    if ($("ai-in-count")) $("ai-in-count").textContent = String(ins);
+    if ($("ai-out-count")) $("ai-out-count").textContent = String(outs);
+    if ($("ai-net-count")) {
+      const net = ins - outs;
+      $("ai-net-count").textContent = (net > 0 ? "+" : "") + net;
+    }
+  },
+  onStopped: () => {
+    stableCount = null;
+    if ($("ai-stable-count")) $("ai-stable-count").textContent = "--";
+    if (aiStartBtn) aiStartBtn.disabled = false;
+    if (aiStopBtn) aiStopBtn.disabled = true;
+    renderBays();
   }
 });
 
-// Terminal & Fleet Rotation Helpers
 function getRouteTerminals(routeId, route = {}) {
   if (route.direction === "northbound" || routeId === "batangas_to_calamba") {
     return { origin: "batangas", dest: "calamba" };
@@ -139,12 +272,11 @@ function getTripRemainingMs(trip, route) {
   return anchorRemainingMins * 60 * 1000 - elapsedMs;
 }
 
-// Auth Handling
 loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   loginError.textContent = "";
-  const email = document.getElementById("login-email").value.trim();
-  const password = document.getElementById("login-password").value;
+  const email = $("login-email").value.trim();
+  const password = $("login-password").value;
 
   try {
     await signInWithEmailAndPassword(auth, email, password);
@@ -190,9 +322,10 @@ onAuthStateChanged(auth, (user) => {
 function attachListeners() {
   onValue(ref(db, dbPath("bays")), (snap) => {
     state.bays = snap.val() || {};
-    renderBays();
     renderAiBayOptions();
+    renderBays();
     renderKpis();
+    updateAiTarget();
   });
 
   onValue(ref(db, dbPath("routes")), (snap) => {
@@ -206,6 +339,7 @@ function attachListeners() {
     state.vehicles = snap.val() || {};
     renderBays();
     renderVehiclesTable();
+    updateAiTarget();
   });
 
   onValue(ref(db, dbPath("en_route")), (snap) => {
@@ -227,7 +361,6 @@ function attachListeners() {
   });
 }
 
-// Shift Summary KPIs
 function renderKpis() {
   const logs = Object.values(state.trip_logs || {});
   const totalTrips = logs.length;
@@ -244,7 +377,6 @@ function renderKpis() {
   if (kpiActiveBaysEl) kpiActiveBaysEl.textContent = `${operationalBays} / ${bays.length}`;
 }
 
-// Passenger Advisory Controls
 function renderAlertStatus() {
   if (!alertCurrentStatusEl) return;
   const alert = state.serviceAlert;
@@ -290,41 +422,89 @@ if (alertClearBtn) {
   });
 }
 
-// Seat Update Helper
-async function setBaySeats(bayId, targetSeats) {
+async function setBaySeats(bayId, targetSeats, source = null) {
   const bay = state.bays[bayId];
-  if (!bay || !bay.vehicleId) return;
+  if (!bay || !bay.vehicleId || bay.status === "OUT_OF_SERVICE") return;
+
   const vehicle = state.vehicles[bay.vehicleId] || {};
   const capacity = Number(vehicle.capacity || 45);
-  const clamped = Math.max(0, Math.min(capacity, Number(targetSeats)));
+  const clamped = Math.max(0, Math.min(capacity, Math.round(Number(targetSeats))));
 
-  let nextStatus = bay.status || "BOARDING";
-  if (nextStatus === "BOARDING" || nextStatus === "FULL") {
-    nextStatus = clamped >= capacity ? "FULL" : "BOARDING";
+  let nextStatus = bay.status || "QUEUED";
+  if (clamped >= capacity) {
+    nextStatus = "FULL";
+  } else if (clamped > 0 || nextStatus === "FULL") {
+    nextStatus = "BOARDING";
   }
 
-  await update(ref(db, dbPath(`bays/${bayId}`)), {
+  const patch = {
     occupiedSeats: clamped,
     status: nextStatus,
+    lastUpdated: Date.now()
+  };
+  if (source === "MANUAL") {
+    patch.source = "MANUAL";
+    if (!aiModeSelect || aiModeSelect.value === "count") {
+      patch.manualLock = true;
+    }
+  } else if (source === "AI") {
+    patch.source = "AI";
+  }
+
+  await update(ref(db, dbPath(`bays/${bayId}`)), patch);
+}
+
+async function setWaitingQueue(bayId, targetWaiting) {
+  if (!state.bays[bayId] || !Number.isFinite(Number(targetWaiting))) return;
+  const clamped = Math.max(0, Math.min(999, Math.round(Number(targetWaiting))));
+  await update(ref(db, dbPath(`bays/${bayId}`)), {
+    waitingQueue: clamped,
     lastUpdated: Date.now()
   });
 }
 
-// Render Bay Controls
 function renderBays() {
-  const bayEntries = Object.entries(state.bays || {});
+  const activeEl = document.activeElement;
+  const focusedInfo =
+    activeEl &&
+    baysGridEl.contains(activeEl) &&
+    (activeEl.classList.contains("exact-seats-input") ||
+      activeEl.classList.contains("exact-queue-input"))
+      ? {
+          bayId: activeEl.closest("[data-bay-id]")?.dataset.bayId,
+          cls: activeEl.classList.contains("exact-seats-input")
+            ? "exact-seats-input"
+            : "exact-queue-input"
+        }
+      : null;
+
+  const savedInputs = {};
+  baysGridEl.querySelectorAll("[data-bay-id]").forEach((card) => {
+    savedInputs[card.dataset.bayId] = {
+      seats: card.querySelector(".exact-seats-input")?.value || "",
+      queue: card.querySelector(".exact-queue-input")?.value || ""
+    };
+  });
+
+  const bayEntries = Object.entries(state.bays || {}).sort(([a], [b]) =>
+    a.localeCompare(b, undefined, { numeric: true })
+  );
+
   if (!bayEntries.length) {
-    baysGridEl.innerHTML = `<div class="card hint-text">No loading bays configured.</div>`;
+    baysGridEl.innerHTML = `<div class="card hint-text">No loading bays configured. Click "+ Add Bay".</div>`;
     return;
   }
 
-  const routeOptions = (selected) =>
-    Object.entries(state.routes)
+  const routeOptions = (selected) => {
+    const emptyOpt = `<option value="" ${!selected ? "selected" : ""}>Unassigned</option>`;
+    const items = Object.entries(state.routes)
       .map(
         ([id, r]) =>
           `<option value="${escapeHtml(id)}" ${id === selected ? "selected" : ""}>${escapeHtml(r.name)}</option>`
       )
       .join("");
+    return emptyOpt + items;
+  };
 
   const vehicleOptions = (selected) => {
     const emptyOpt = `<option value="" ${!selected ? "selected" : ""}>Waiting for incoming bus</option>`;
@@ -343,20 +523,21 @@ function renderBays() {
       const vehicle = bay.vehicleId ? state.vehicles[bay.vehicleId] : null;
       const capacity = Number(vehicle?.capacity || 45);
       const occupied = vehicle ? Number(bay.occupiedSeats ?? 0) : 0;
+      const waitingQueue = Number(bay.waitingQueue ?? 0);
       const status = bay.status || "QUEUED";
 
       const { origin } = getRouteTerminals(bay.routeId, route);
       const standby = getStandbyQueue(origin);
       const queueText = standby.length
-        ? `Queue: ${standby.map(([, v]) => v.unitLabel).join(", ")}`
+        ? `Standby fleet: ${standby.map(([, v]) => v.unitLabel).join(", ")}`
         : `No standby buses at ${formatTerminalName(origin)}`;
 
       return `
-        <div class="card" data-bay-id="${escapeHtml(bayId)}">
+        <div class="card ${aiBaySelect && aiBaySelect.value === bayId && aiCounter.running ? "ai-live" : ""}" data-bay-id="${escapeHtml(bayId)}">
           <div class="card-header">
             <div>
               <div class="card-title">${escapeHtml(bay.name || bayId)}</div>
-              <div class="card-sub mono">Updated ${formatTime(bay.lastUpdated)}</div>
+              <div class="card-sub mono">Updated ${formatTime(bay.lastUpdated)} &middot; Source: ${escapeHtml(bay.source || "none")}${bay.manualLock ? " &middot; MANUAL LOCK" : ""}</div>
             </div>
             <span class="pill status-${escapeHtml(status)}">${escapeHtml(formatStatusLabel(status))}</span>
           </div>
@@ -385,8 +566,20 @@ function renderBays() {
 
           <div class="control-row">
             <button class="btn btn-sm" data-action="dec" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>-1</button>
-            <button class="btn btn-primary btn-sm" data-action="inc" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>+1 Passenger</button>
-            <button class="btn btn-sm" data-action="reset-seats" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>Clear Count</button>
+            <button class="btn btn-primary btn-sm" data-action="inc" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>+1</button>
+            <input type="number" class="exact-seats-input" min="0" max="${capacity}" placeholder="Exact" style="width: 78px;" ${!vehicle ? "disabled" : ""} aria-label="Exact seats filled" />
+            <button class="btn btn-sm" data-action="set-exact" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>Set</button>
+            <button class="btn btn-sm" data-action="reset-seats" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>Clear</button>
+            ${bay.manualLock ? `<button class="btn btn-success btn-sm" data-action="resume-ai" data-bay="${escapeHtml(bayId)}">Resume AI</button>` : ""}
+          </div>
+
+          <div class="control-row">
+            <span class="hint-text">Waiting in queue:</span>
+            <button class="btn btn-sm" data-action="q-dec" data-bay="${escapeHtml(bayId)}">-1</button>
+            <b class="mono">${waitingQueue}</b>
+            <button class="btn btn-sm" data-action="q-inc" data-bay="${escapeHtml(bayId)}">+1</button>
+            <input type="number" class="exact-queue-input" min="0" max="999" placeholder="Queue" style="width: 78px;" aria-label="Exact commuters waiting in queue" />
+            <button class="btn btn-sm" data-action="q-set" data-bay="${escapeHtml(bayId)}">Set</button>
           </div>
 
           <div class="control-row">
@@ -395,14 +588,60 @@ function renderBays() {
             <button class="btn btn-warning btn-sm" data-action="status" data-status="FULL" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>Full</button>
             <button class="btn btn-purple btn-sm" data-action="depart" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>Dispatch Bus</button>
             <button class="btn btn-danger btn-sm" data-action="status" data-status="OUT_OF_SERVICE" data-bay="${escapeHtml(bayId)}">Close Bay</button>
+            <button class="btn btn-danger btn-sm" data-action="delete-bay" data-bay="${escapeHtml(bayId)}">Delete Bay</button>
           </div>
         </div>
       `;
     })
     .join("");
+
+  baysGridEl.querySelectorAll("[data-bay-id]").forEach((card) => {
+    const id = card.dataset.bayId;
+    const saved = savedInputs[id];
+    if (saved) {
+      if (saved.seats) card.querySelector(".exact-seats-input").value = saved.seats;
+      if (saved.queue) card.querySelector(".exact-queue-input").value = saved.queue;
+    }
+    const occ = Number(state.bays[id]?.occupiedSeats ?? 0);
+    if (lastOcc[id] !== undefined && lastOcc[id] !== occ) {
+      card.classList.add("flash");
+    }
+    lastOcc[id] = occ;
+  });
+
+  if (focusedInfo && focusedInfo.bayId) {
+    const inp = baysGridEl.querySelector(
+      `[data-bay-id="${focusedInfo.bayId}"] .${focusedInfo.cls}`
+    );
+    if (inp) {
+      inp.focus();
+      try {
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      } catch {}
+    }
+  }
 }
 
-// Render En Route Monitor Panel
+if (addBayBtn) {
+  addBayBtn.addEventListener("click", async () => {
+    const nextNum =
+      Math.max(
+        0,
+        ...Object.keys(state.bays || {}).map((k) => parseInt(k.replace(/\D/g, ""), 10) || 0)
+      ) + 1;
+    const bayId = `bay_${String(nextNum).padStart(2, "0")}`;
+    await set(ref(db, dbPath(`bays/${bayId}`)), {
+      name: `Bay ${String(nextNum).padStart(2, "0")}`,
+      routeId: Object.keys(state.routes || {})[0] || "calamba_to_batangas",
+      vehicleId: "",
+      occupiedSeats: 0,
+      waitingQueue: 0,
+      status: "QUEUED",
+      lastUpdated: Date.now()
+    });
+  });
+}
+
 function renderEnRoutePanel() {
   if (!enRouteListEl) return;
   const entries = Object.entries(state.en_route || {}).sort(
@@ -444,7 +683,6 @@ function renderEnRoutePanel() {
     .join("");
 }
 
-// Complete an En Route trip and return bus to destination terminal queue
 async function completeEnRouteTrip(tripId) {
   if (completingTrips.has(tripId)) return;
   const trip = state.en_route[tripId];
@@ -477,6 +715,7 @@ async function completeEnRouteTrip(tripId) {
           vehicleId: trip.vehicleId,
           status: "QUEUED",
           occupiedSeats: 0,
+          manualLock: null,
           lastUpdated: now
         })
       ]);
@@ -510,7 +749,6 @@ if (enRouteListEl) {
   });
 }
 
-// Delegated Bay Events
 baysGridEl.addEventListener("change", async (e) => {
   const bayId = e.target.dataset.bay;
   if (!bayId) return;
@@ -530,6 +768,7 @@ baysGridEl.addEventListener("change", async (e) => {
       update(ref(db, dbPath(`bays/${bayId}`)), {
         vehicleId: nextVehId,
         occupiedSeats: 0,
+        manualLock: null,
         lastUpdated: Date.now()
       })
     ];
@@ -562,11 +801,30 @@ baysGridEl.addEventListener("click", async (e) => {
   if (!bay) return;
 
   if (action === "inc") {
-    await setBaySeats(bayId, Number(bay.occupiedSeats ?? 0) + 1);
+    await setBaySeats(bayId, Number(bay.occupiedSeats ?? 0) + 1, "MANUAL");
   } else if (action === "dec") {
-    await setBaySeats(bayId, Number(bay.occupiedSeats ?? 0) - 1);
+    await setBaySeats(bayId, Number(bay.occupiedSeats ?? 0) - 1, "MANUAL");
+  } else if (action === "set-exact") {
+    const card = btn.closest("[data-bay-id]");
+    const val = card?.querySelector(".exact-seats-input")?.value;
+    if (val === "" || val == null) return;
+    await setBaySeats(bayId, Number(val), "MANUAL");
+    card.querySelector(".exact-seats-input").value = "";
   } else if (action === "reset-seats") {
-    await setBaySeats(bayId, 0);
+    await setBaySeats(bayId, 0, "MANUAL");
+  } else if (action === "resume-ai") {
+    await update(ref(db, dbPath(`bays/${bayId}`)), { manualLock: null });
+    await applyStable();
+  } else if (action === "q-inc") {
+    await setWaitingQueue(bayId, Number(bay.waitingQueue ?? 0) + 1);
+  } else if (action === "q-dec") {
+    await setWaitingQueue(bayId, Number(bay.waitingQueue ?? 0) - 1);
+  } else if (action === "q-set") {
+    const card = btn.closest("[data-bay-id]");
+    const val = card?.querySelector(".exact-queue-input")?.value;
+    if (val === "" || val == null) return;
+    await setWaitingQueue(bayId, Number(val));
+    card.querySelector(".exact-queue-input").value = "";
   } else if (action === "status") {
     await update(ref(db, dbPath(`bays/${bayId}`)), {
       status: btn.dataset.status,
@@ -574,6 +832,20 @@ baysGridEl.addEventListener("click", async (e) => {
       etaMinutesAtDeparture: null,
       lastUpdated: Date.now()
     });
+  } else if (action === "delete-bay") {
+    if (!confirm(`Delete ${bay.name || bayId}?`)) return;
+    const ops = [remove(ref(db, dbPath(`bays/${bayId}`)))];
+    if (bay.vehicleId && state.vehicles[bay.vehicleId]) {
+      const route = state.routes[bay.routeId] || {};
+      const { origin } = getRouteTerminals(bay.routeId, route);
+      ops.push(
+        update(ref(db, dbPath(`vehicles/${bay.vehicleId}`)), {
+          fleetStatus: "STANDBY",
+          terminal: origin
+        })
+      );
+    }
+    await Promise.all(ops);
   } else if (action === "depart") {
     if (!bay.vehicleId || !state.vehicles[bay.vehicleId]) {
       alert("Assign a bus to this bay before dispatching.");
@@ -635,6 +907,7 @@ baysGridEl.addEventListener("click", async (e) => {
         occupiedSeats: 0,
         departedAt: null,
         etaMinutesAtDeparture: null,
+        manualLock: null,
         lastUpdated: now
       })
     ];
@@ -652,35 +925,95 @@ baysGridEl.addEventListener("click", async (e) => {
   }
 });
 
-// Camera Controls
 function renderAiBayOptions() {
+  if (!aiBaySelect) return;
   const currentVal = aiBaySelect.value;
-  aiBaySelect.innerHTML = Object.entries(state.bays)
+  const bayEntries = Object.entries(state.bays || {}).sort(([a], [b]) =>
+    a.localeCompare(b, undefined, { numeric: true })
+  );
+  aiBaySelect.innerHTML = bayEntries
     .map(
       ([id, b]) =>
         `<option value="${escapeHtml(id)}" ${id === currentVal ? "selected" : ""}>${escapeHtml(b.name || id)}</option>`
     )
     .join("");
+  if (currentVal && state.bays[currentVal]) {
+    aiBaySelect.value = currentVal;
+  }
 }
+
+function applyAiModeUi() {
+  const isLine = aiModeSelect && aiModeSelect.value === "line";
+  aiCounter.setMode(isLine ? "line" : "count");
+  if ($("ai-line-controls")) $("ai-line-controls").classList.toggle("hidden", !isLine);
+  if ($("ai-line-hint")) $("ai-line-hint").classList.toggle("hidden", !isLine);
+  if ($("ai-stable-box")) $("ai-stable-box").classList.toggle("hidden", isLine);
+  ["ai-tally-box", "ai-tally-box-out", "ai-tally-box-net"].forEach((id) => {
+    if ($(id)) $(id).classList.toggle("hidden", !isLine);
+  });
+  if (!isLine) applyStable();
+  updateAiTarget();
+}
+
+function applyTravelThreshold() {
+  const pct = Number(aiTravelInput?.value || 25);
+  aiCounter.travel = pct / 100;
+  if (aiTravelLabel) aiTravelLabel.textContent = `${pct}%`;
+}
+
+if (aiModeSelect) aiModeSelect.addEventListener("change", applyAiModeUi);
+if (aiBaySelect) {
+  aiBaySelect.addEventListener("change", () => {
+    updateAiTarget();
+    renderBays();
+    applyStable();
+  });
+}
+if (aiAutoSync) aiAutoSync.addEventListener("change", applyStable);
+if (aiQualitySelect) {
+  aiQualitySelect.addEventListener("change", () => aiCounter.setQuality(Number(aiQualitySelect.value)));
+}
+if (aiDirectionSelect) {
+  aiDirectionSelect.addEventListener("change", () => {
+    aiCounter.inDirection = aiDirectionSelect.value;
+    aiCounter.resetTracking();
+  });
+}
+if (aiTravelInput) aiTravelInput.addEventListener("input", applyTravelThreshold);
+if (aiResetTallyBtn) aiResetTallyBtn.addEventListener("click", () => aiCounter.resetTally());
+if (aiTestInBtn) aiTestInBtn.addEventListener("click", () => applyCross("in"));
+if (aiTestOutBtn) aiTestOutBtn.addEventListener("click", () => applyCross("out"));
 
 aiStartBtn.addEventListener("click", async () => {
   aiStartBtn.disabled = true;
   try {
     await aiCounter.start();
     aiStopBtn.disabled = false;
+    renderBays();
   } catch (err) {
-    aiStatusEl.textContent = `Camera error: ${err.message}`;
+    aiCounter.stop();
+    if (aiStatusEl) {
+      aiStatusEl.textContent = `Camera error: ${err.message}`;
+      aiStatusEl.className = "pill status-FULL";
+    }
     aiStartBtn.disabled = false;
+    aiStopBtn.disabled = true;
   }
 });
 
 aiStopBtn.addEventListener("click", () => {
   aiCounter.stop();
+  stableCount = null;
+  if ($("ai-stable-count")) $("ai-stable-count").textContent = "--";
   aiStartBtn.disabled = false;
   aiStopBtn.disabled = true;
+  renderBays();
 });
 
-// Progress-Weighted Live Traffic ETA Sync
+applyAiModeUi();
+applyTravelThreshold();
+if (aiQualitySelect) aiCounter.setQuality(Number(aiQualitySelect.value || 480));
+
 async function syncEnRouteTripsEta() {
   const [routesSnap, tripsSnap] = await Promise.all([
     get(ref(db, dbPath("routes"))),
@@ -746,15 +1079,16 @@ async function runTelemetrySync() {
 
 syncTelemetryBtn.addEventListener("click", runTelemetrySync);
 
-// Fleet CRUD
+/* Vehicles CRUD */
 vehicleForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const id = document.getElementById("veh-id").value.trim().replace(/\s+/g, "_");
+  const id = safeId($("veh-id").value);
+  if (!id) return;
   const existing = state.vehicles[id] || {};
   await set(ref(db, dbPath(`vehicles/${id}`)), {
-    unitLabel: document.getElementById("veh-unit").value.trim(),
-    plateNumber: document.getElementById("veh-plate").value.trim(),
-    capacity: Number(document.getElementById("veh-cap").value),
+    unitLabel: $("veh-unit").value.trim(),
+    plateNumber: $("veh-plate").value.trim(),
+    capacity: Math.max(1, Number($("veh-cap").value || 45)),
     terminal: existing.terminal || "calamba",
     fleetStatus: existing.fleetStatus || "STANDBY",
     queueOrder: existing.queueOrder || Date.now()
@@ -763,7 +1097,13 @@ vehicleForm.addEventListener("submit", async (e) => {
 });
 
 function renderVehiclesTable() {
-  const entries = Object.entries(state.vehicles || {});
+  const entries = Object.entries(state.vehicles || {}).sort(([a], [b]) =>
+    a.localeCompare(b, undefined, { numeric: true })
+  );
+  if (!entries.length) {
+    vehiclesTbody.innerHTML = `<tr><td colspan="5" class="hint-text">No vehicles configured yet.</td></tr>`;
+    return;
+  }
   vehiclesTbody.innerHTML = entries
     .map(
       ([id, v]) => `
@@ -775,7 +1115,10 @@ function renderVehiclesTable() {
           </td>
           <td class="mono">${escapeHtml(v.plateNumber)}</td>
           <td class="mono">${v.capacity}</td>
-          <td><button class="btn btn-danger btn-sm" data-del-veh="${escapeHtml(id)}">Remove</button></td>
+          <td>
+            <button class="btn btn-sm" data-edit-veh="${escapeHtml(id)}">Edit</button>
+            <button class="btn btn-danger btn-sm" data-del-veh="${escapeHtml(id)}">Remove</button>
+          </td>
         </tr>
       `
     )
@@ -783,31 +1126,63 @@ function renderVehiclesTable() {
 }
 
 vehiclesTbody.addEventListener("click", async (e) => {
-  const id = e.target.dataset.delVeh;
-  if (!id) return;
-  if (confirm(`Remove bus ${id}?`)) {
-    await remove(ref(db, dbPath(`vehicles/${id}`)));
+  const editId = e.target.dataset.editVeh;
+  if (editId && state.vehicles[editId]) {
+    const v = state.vehicles[editId];
+    $("veh-id").value = editId;
+    $("veh-unit").value = v.unitLabel || "";
+    $("veh-plate").value = v.plateNumber || "";
+    $("veh-cap").value = v.capacity || 45;
+    $("veh-unit").focus();
+    return;
   }
+
+  const delId = e.target.dataset.delVeh;
+  if (!delId) return;
+  if (!confirm(`Remove bus ${delId}?`)) return;
+
+  const ops = [remove(ref(db, dbPath(`vehicles/${delId}`)))];
+  for (const [bayId, b] of Object.entries(state.bays || {})) {
+    if (b.vehicleId === delId) {
+      ops.push(
+        update(ref(db, dbPath(`bays/${bayId}`)), {
+          vehicleId: "",
+          occupiedSeats: 0,
+          status: b.status === "OUT_OF_SERVICE" ? "OUT_OF_SERVICE" : "QUEUED",
+          manualLock: null,
+          lastUpdated: Date.now()
+        })
+      );
+    }
+  }
+  await Promise.all(ops);
 });
 
-// Routes CRUD
+/* Routes CRUD */
 routeForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const id = document.getElementById("route-id").value.trim().replace(/\s+/g, "_");
+  const id = safeId($("route-id").value);
+  if (!id) return;
   const existing = state.routes[id] || {};
   await update(ref(db, dbPath(`routes/${id}`)), {
     ...existing,
-    name: document.getElementById("route-name").value.trim(),
-    originLat: Number(document.getElementById("route-olat").value),
-    originLng: Number(document.getElementById("route-olng").value),
-    destLat: Number(document.getElementById("route-dlat").value),
-    destLng: Number(document.getElementById("route-dlng").value)
+    name: $("route-name").value.trim(),
+    originLat: Number($("route-olat").value),
+    originLng: Number($("route-olng").value),
+    destLat: Number($("route-dlat").value),
+    destLng: Number($("route-dlng").value)
   });
   routeForm.reset();
 });
 
 function renderRoutesTable() {
-  const entries = Object.entries(state.routes || {});
+  const entries = Object.entries(state.routes || {}).sort(([a], [b]) =>
+    a.localeCompare(b, undefined, { numeric: true })
+  );
+  if (!entries.length) {
+    routesTbody.innerHTML = `<tr><td colspan="5" class="hint-text">No routes configured yet.</td></tr>`;
+    return;
+  }
   routesTbody.innerHTML = entries
     .map(
       ([id, r]) => `
@@ -816,7 +1191,10 @@ function renderRoutesTable() {
           <td>${escapeHtml(r.name)}</td>
           <td class="mono">${r.etaMinutes ?? "--"} min</td>
           <td>${r.weatherTempC ?? "--"}&deg;C</td>
-          <td><button class="btn btn-danger btn-sm" data-del-route="${escapeHtml(id)}">Remove</button></td>
+          <td>
+            <button class="btn btn-sm" data-edit-route="${escapeHtml(id)}">Edit</button>
+            <button class="btn btn-danger btn-sm" data-del-route="${escapeHtml(id)}">Remove</button>
+          </td>
         </tr>
       `
     )
@@ -824,40 +1202,129 @@ function renderRoutesTable() {
 }
 
 routesTbody.addEventListener("click", async (e) => {
-  const id = e.target.dataset.delRoute;
-  if (!id) return;
-  if (confirm(`Remove route ${id}?`)) {
-    await remove(ref(db, dbPath(`routes/${id}`)));
+  const editId = e.target.dataset.editRoute;
+  if (editId && state.routes[editId]) {
+    const r = state.routes[editId];
+    $("route-id").value = editId;
+    $("route-name").value = r.name || "";
+    $("route-olat").value = r.originLat ?? "";
+    $("route-olng").value = r.originLng ?? "";
+    $("route-dlat").value = r.destLat ?? "";
+    $("route-dlng").value = r.destLng ?? "";
+    $("route-name").focus();
+    return;
   }
+
+  const delId = e.target.dataset.delRoute;
+  if (!delId) return;
+  if (!confirm(`Remove route ${delId}?`)) return;
+
+  const ops = [remove(ref(db, dbPath(`routes/${delId}`)))];
+  for (const [bayId, b] of Object.entries(state.bays || {})) {
+    if (b.routeId === delId) {
+      ops.push(
+        update(ref(db, dbPath(`bays/${bayId}`)), {
+          routeId: "",
+          lastUpdated: Date.now()
+        })
+      );
+    }
+  }
+  await Promise.all(ops);
 });
 
-// Dispatch Log & CSV Download
+/* Trip Logs CRUD & CSV Export */
+function resetLogForm() {
+  if (!logForm) return;
+  logForm.reset();
+  if ($("log-id")) $("log-id").value = "";
+  if (logCancelBtn) logCancelBtn.classList.add("hidden");
+  if (logFormTitle) logFormTitle.textContent = "Add Trip Log (manual entry)";
+}
+
+if (logForm) {
+  logForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const record = {
+      departedAt: $("log-time").value ? new Date($("log-time").value).getTime() : Date.now(),
+      bayName: $("log-bay").value.trim(),
+      routeName: $("log-route").value.trim(),
+      vehicleLabel: $("log-bus").value.trim(),
+      passengers: Math.max(0, parseInt($("log-pax").value, 10) || 0),
+      capacity: Math.max(1, parseInt($("log-cap").value, 10) || 45),
+      etaMinutes: $("log-eta").value === "" ? 0 : Number($("log-eta").value),
+      weather: $("log-weather").value.trim(),
+      operatorEmail: auth.currentUser?.email || "dispatcher"
+    };
+    const editId = $("log-id").value;
+    if (editId) {
+      await update(ref(db, dbPath(`trip_logs/${editId}`)), record);
+    } else {
+      await push(ref(db, dbPath("trip_logs")), record);
+    }
+    resetLogForm();
+  });
+}
+
+if (logCancelBtn) {
+  logCancelBtn.addEventListener("click", resetLogForm);
+}
+
 function renderLogsTable() {
-  const entries = Object.values(state.trip_logs || {}).sort(
-    (a, b) => (b.departedAt || 0) - (a.departedAt || 0)
+  const entries = Object.entries(state.trip_logs || {}).sort(
+    ([, a], [, b]) => (b.departedAt || 0) - (a.departedAt || 0)
   );
 
   if (!entries.length) {
-    logsTbody.innerHTML = `<tr><td colspan="7" class="hint-text">No trips dispatched yet.</td></tr>`;
+    logsTbody.innerHTML = `<tr><td colspan="8" class="hint-text">No trips dispatched yet.</td></tr>`;
     return;
   }
 
   logsTbody.innerHTML = entries
     .map(
-      (log) => `
+      ([id, log]) => `
         <tr>
           <td class="mono">${new Date(log.departedAt).toLocaleString()}</td>
           <td>${escapeHtml(log.bayName)}</td>
           <td>${escapeHtml(log.routeName)}</td>
           <td>${escapeHtml(log.vehicleLabel)}</td>
-          <td class="mono">${log.passengers} / ${log.capacity}</td>
-          <td class="mono">${log.etaMinutes} min</td>
-          <td>${escapeHtml(log.weather)}</td>
+          <td class="mono">${log.passengers ?? 0} / ${log.capacity ?? 45}</td>
+          <td class="mono">${log.etaMinutes ?? "--"} min</td>
+          <td>${escapeHtml(log.weather || "--")}</td>
+          <td>
+            <button class="btn btn-sm" data-edit-log="${escapeHtml(id)}">Edit</button>
+            <button class="btn btn-danger btn-sm" data-del-log="${escapeHtml(id)}">Delete</button>
+          </td>
         </tr>
       `
     )
     .join("");
 }
+
+logsTbody.addEventListener("click", async (e) => {
+  const editId = e.target.dataset.editLog;
+  if (editId && state.trip_logs[editId]) {
+    const l = state.trip_logs[editId];
+    $("log-id").value = editId;
+    $("log-time").value = l.departedAt ? toDatetimeLocal(l.departedAt) : "";
+    $("log-bay").value = l.bayName || "";
+    $("log-route").value = l.routeName || "";
+    $("log-bus").value = l.vehicleLabel || "";
+    $("log-pax").value = l.passengers ?? 0;
+    $("log-cap").value = l.capacity ?? 45;
+    $("log-eta").value = l.etaMinutes ?? "";
+    $("log-weather").value = l.weather || "";
+    if (logFormTitle) logFormTitle.textContent = "Edit Trip Log";
+    if (logCancelBtn) logCancelBtn.classList.remove("hidden");
+    $("log-bay").focus();
+    return;
+  }
+
+  const delId = e.target.dataset.delLog;
+  if (delId && confirm("Delete this trip log record?")) {
+    await remove(ref(db, dbPath(`trip_logs/${delId}`)));
+  }
+});
 
 exportCsvBtn.addEventListener("click", () => {
   const entries = Object.values(state.trip_logs || {}).sort(

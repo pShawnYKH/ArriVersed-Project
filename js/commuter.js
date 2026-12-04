@@ -28,7 +28,6 @@ const mapResetBtn = document.getElementById("map-reset-btn");
 const STORAGE_BAYS = "arriversed_watch_bays";
 const STORAGE_TRIPS = "arriversed_watch_trips";
 
-// Manually traced southbound corridor: Calamba to Batangas City
 const CALAMBA_TO_BATANGAS_PATH = [
   [14.185140857283617, 121.13634885537006],
   [14.185143377790308, 121.1366110091106],
@@ -106,7 +105,6 @@ const CALAMBA_TO_BATANGAS_PATH = [
   [13.789635543128092, 121.06193848891867]
 ];
 
-// Manually traced northbound corridor: Batangas City to Calamba
 const BATANGAS_TO_CALAMBA_PATH = [
   [13.789229943662233, 121.06285286654287],
   [13.789090953765163, 121.06318858642094],
@@ -262,7 +260,6 @@ let hasLoadedEnRoute = false;
 let hasLoadedAlert = false;
 let lastAlertTimestamp = 0;
 
-// Leaflet Map State
 let map = null;
 let streetLayer = null;
 let southboundLine = null;
@@ -525,6 +522,24 @@ if (notifyBtn) {
   });
 }
 
+function renderFilterTabs() {
+  if (!filterTabsEl) return;
+  const routeTabs = Object.entries(state.routes || {}).map(([id, r]) => ({
+    id,
+    name: r.name || id
+  }));
+  const tabs = [{ id: "all", name: "All Routes" }, ...routeTabs];
+  if (!tabs.some((t) => t.id === state.filter)) {
+    state.filter = "all";
+  }
+  filterTabsEl.innerHTML = tabs
+    .map(
+      (t) =>
+        `<button class="btn btn-sm filter-tab ${t.id === state.filter ? "active" : ""}" data-filter="${escapeHtml(t.id)}">${escapeHtml(t.name)}</button>`
+    )
+    .join("");
+}
+
 filterTabsEl.addEventListener("click", (e) => {
   const btn = e.target.closest(".filter-tab");
   if (!btn) return;
@@ -538,7 +553,6 @@ filterTabsEl.addEventListener("click", (e) => {
   syncMapBusMarkers();
 });
 
-// Per-Bay subscription click handler
 baysGridEl.addEventListener("click", async (e) => {
   const btn = e.target.closest("button[data-watch-bay]");
   if (!btn) return;
@@ -564,7 +578,6 @@ baysGridEl.addEventListener("click", async (e) => {
   renderBays();
 });
 
-// Per-Trip subscription and map-locate click handlers
 if (enRouteGridEl) {
   enRouteGridEl.addEventListener("click", async (e) => {
     const locateBtn = e.target.closest("button[data-locate-trip]");
@@ -739,10 +752,9 @@ function formatStatusLabel(status) {
 }
 
 function renderBays() {
-  const bayEntries = Object.entries(state.bays || {}).filter(([, bay]) => {
-    if (state.filter === "all") return true;
-    return bay.routeId === state.filter;
-  });
+  const bayEntries = Object.entries(state.bays || {})
+    .filter(([, bay]) => state.filter === "all" || bay.routeId === state.filter)
+    .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
 
   if (!bayEntries.length) {
     baysGridEl.innerHTML = `<div class="card hint-text">No loading bays for this route.</div>`;
@@ -755,6 +767,7 @@ function renderBays() {
       const vehicle = bay.vehicleId ? state.vehicles[bay.vehicleId] : null;
       const capacity = Number(vehicle?.capacity || 45);
       const occupied = vehicle ? Math.max(0, Math.min(capacity, Number(bay.occupiedSeats ?? 0))) : 0;
+      const waitingQueue = Math.max(0, Number(bay.waitingQueue ?? 0));
       const seatsLeft = Math.max(0, capacity - occupied);
       const pct = vehicle && capacity > 0 ? Math.round((occupied / capacity) * 100) : 0;
       const barClass = pct >= 95 ? "full" : pct >= 70 ? "warn" : "";
@@ -823,10 +836,14 @@ function renderBays() {
               <strong class="inline-flex-gap">${icons.bus(14)}<span>${escapeHtml(nextBusLabel)}</span></strong>
             </div>
             <div>
+              <span>Waiting in Queue</span>
+              <strong class="mono inline-flex-gap">${icons.users(14)}<span>${waitingQueue} commuter${waitingQueue === 1 ? "" : "s"}</span></strong>
+            </div>
+            <div>
               <span>Est. Travel Time</span>
               <strong class="mono inline-flex-gap">${icons.clock(14)}<span>${route.etaMinutes ?? "--"} min</span></strong>
             </div>
-            <div>
+            <div style="grid-column: span 2;">
               <span>At Destination</span>
               <strong class="inline-flex-gap">
                 ${getWeatherIcon(route.weatherLabel, 15)}
@@ -914,9 +931,7 @@ function renderEnRoute() {
 function checkBayNotifications(nextBays) {
   for (const [bayId, bay] of Object.entries(nextBays)) {
     const prev = prevBays[bayId];
-    if (!prev) continue;
-
-    if (!watchedBays.has(bayId)) continue;
+    if (!prev || !watchedBays.has(bayId)) continue;
 
     const bayName = bay.name || bayId;
     const routeName = state.routes[bay.routeId]?.name || "Route";
@@ -998,7 +1013,6 @@ function checkEnRouteNotifications(nextEnRoute) {
   prevEnRoute = nextEnRoute;
 }
 
-// Tick en-route cards and live map markers every second
 setInterval(() => {
   document.querySelectorAll("[data-countdown-trip]").forEach((el) => {
     const tripId = el.dataset.countdownTrip;
@@ -1015,7 +1029,6 @@ setInterval(() => {
   syncMapBusMarkers();
 }, 1000);
 
-// Live Firebase Listeners
 onValue(
   ref(db, dbPath("bays")),
   (snap) => {
@@ -1039,6 +1052,7 @@ onValue(
 
 onValue(ref(db, dbPath("routes")), (snap) => {
   state.routes = snap.val() || {};
+  renderFilterTabs();
   renderTelemetry();
   renderBays();
   renderEnRoute();

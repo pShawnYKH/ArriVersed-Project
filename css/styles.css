@@ -49,6 +49,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Locked background layer (prevents mobile scroll wobble) */
 body::before {
   content: "";
   position: fixed;
@@ -59,9 +60,13 @@ body::before {
   height: 100lvh;
   z-index: -1;
   pointer-events: none;
-  background:
-    linear-gradient(120deg, rgba(9, 12, 17, 0.92) 0%, rgba(9, 12, 17, 0.68) 65%, rgba(9, 12, 17, 0.52) 100%),
-    url("../img/bg-bus.jpg") no-repeat right bottom / cover;
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(135deg, rgba(9, 12, 17, 0.80) 0%, rgba(9, 12, 17, 0.35) 55%, rgba(9, 12, 17, 0.12) 100%),
+    url("./img/bg-bus.jpg");
+  background-repeat: no-repeat;
+  background-position: center, right bottom;
+  background-size: 100% 100%, cover;
   transform: translateZ(0);
 }
 
@@ -368,7 +373,7 @@ a {
 }
 
 .filter-tab {
-  background: var(--surface);
+  background: rgba(17, 22, 31, 0.85);
   border-color: var(--border);
   color: var(--text-muted);
   border-radius: 999px;
@@ -392,19 +397,20 @@ a {
   margin-bottom: 22px;
   border: 1px solid rgba(56, 189, 248, 0.4);
   border-left: 4px solid var(--blue);
-  background: rgba(56, 189, 248, 0.1);
+  background: rgba(56, 189, 248, 0.12);
+  backdrop-filter: blur(8px);
 }
 
 .alert-banner.alert-warning {
   border-color: rgba(245, 158, 11, 0.45);
   border-left-color: var(--accent);
-  background: rgba(245, 158, 11, 0.11);
+  background: rgba(245, 158, 11, 0.13);
 }
 
 .alert-banner.alert-urgent {
   border-color: rgba(239, 68, 68, 0.5);
   border-left-color: var(--red);
-  background: rgba(239, 68, 68, 0.13);
+  background: rgba(239, 68, 68, 0.15);
 }
 
 .alert-banner-title {
@@ -423,7 +429,8 @@ a {
 }
 
 .telemetry-card {
-  background: var(--surface);
+  background: rgba(17, 22, 31, 0.82);
+  backdrop-filter: blur(6px);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 14px 16px;
@@ -474,7 +481,8 @@ a {
 }
 
 .card {
-  background: var(--surface);
+  background: rgba(17, 22, 31, 0.82);
+  backdrop-filter: blur(6px);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 18px;
@@ -696,7 +704,7 @@ select:focus {
   margin-top: 10px;
 }
 
-/* AI Camera Viewport (keeps ai-vision.js aligned) */
+/* AI Camera Viewport */
 .ai-viewport {
   position: relative;
   width: 100%;
@@ -762,6 +770,14 @@ tbody tr:hover {
   gap: 8px;
   font-size: 0.78rem;
   color: var(--text-dim);
+}
+
+/* Mobile Responsive Overrides */
+@media (max-width: 768px) {
+  body::before {
+    background-position: center, 96% bottom;
+    background-size: 100% 100%, 190% auto;
+  }
 }
 
 @media (max-width: 640px) {

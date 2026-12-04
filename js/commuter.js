@@ -28,8 +28,10 @@ const mapResetBtn = document.getElementById("map-reset-btn");
 const STORAGE_BAYS = "arriversed_watch_bays";
 const STORAGE_TRIPS = "arriversed_watch_trips";
 
-// SLEX & STAR Tollway corridor path: Calamba Crossing Terminal to Batangas City Grand Terminal
-const SOUTHBOUND_PATH = [
+const ROUTE_GEOMETRY_CACHE_KEY = "arriversed_osrm_corridor_v1";
+
+// Fallback waypoints if OSRM is unreachable
+let SOUTHBOUND_PATH = [
   [14.2059, 121.1566], // Calamba Crossing Terminal
   [14.1915, 121.1485], // Turbina / SLEX
   [14.1560, 121.1445], // Sto. Tomas STAR Tollway Entry
@@ -42,7 +44,7 @@ const SOUTHBOUND_PATH = [
   [13.8090, 121.0760], // Balagtas Rotonda
   [13.7885, 121.0617]  // Batangas City Grand Terminal
 ];
-const NORTHBOUND_PATH = [...SOUTHBOUND_PATH].reverse();
+let NORTHBOUND_PATH = [...SOUTHBOUND_PATH].reverse();
 
 function loadSet(key) {
   try {
@@ -86,6 +88,50 @@ let streetLayer = null;
 let currentMapTheme = "street";
 const busMarkers = new Map();
 
+async function loadRoadSnappedCorridor(routeLine) {
+  // 1. Try cached road geometry first for instant load
+  try {
+    const cached = JSON.parse(localStorage.getItem(ROUTE_GEOMETRY_CACHE_KEY) || "null");
+    if (Array.isArray(cached) && cached.length > 20) {
+      SOUTHBOUND_PATH = cached;
+      NORTHBOUND_PATH = [...cached].reverse();
+      routeLine.setLatLngs(SOUTHBOUND_PATH);
+      syncMapBusMarkers();
+      return;
+    }
+  } catch {
+    // Ignore cache parse errors
+  }
+
+  // 2. Fetch exact SLEX & STAR Tollway road curves from OSRM (lng,lat order)
+  const osrmUrl =
+    "https://router.project-osrm.org/route/v1/driving/121.1566,14.2059;121.0617,13.7885?overview=full&geometries=geojson";
+
+  try {
+    const res = await fetch(osrmUrl);
+    if (!res.ok) return;
+    const data = await res.json();
+    const coords = data?.routes?.[0]?.geometry?.coordinates;
+    if (!Array.isArray(coords) || coords.length < 20) return;
+
+    const latLngs = coords.map(([lng, lat]) => [lat, lng]);
+    SOUTHBOUND_PATH = latLngs;
+    NORTHBOUND_PATH = [...latLngs].reverse();
+
+    routeLine.setLatLngs(SOUTHBOUND_PATH);
+    map.fitBounds(routeLine.getBounds(), { padding: [36, 36] });
+    syncMapBusMarkers();
+
+    try {
+      localStorage.setItem(ROUTE_GEOMETRY_CACHE_KEY, JSON.stringify(latLngs));
+    } catch {
+      // Ignore storage quota errors
+    }
+  } catch (err) {
+    console.warn("Using fallback corridor path:", err);
+  }
+}
+
 function initCorridorMap() {
   if (!mapEl || typeof window.L === "undefined") return;
 
@@ -105,7 +151,7 @@ function initCorridorMap() {
   const routeLine = window.L.polyline(SOUTHBOUND_PATH, {
     color: "#2563eb",
     weight: 4,
-    opacity: 0.85,
+    opacity: 0.88,
     lineJoin: "round"
   }).addTo(map);
 
@@ -132,6 +178,7 @@ function initCorridorMap() {
     .bindPopup("<strong>Batangas City Grand Terminal</strong><br/>Origin for Northbound trips");
 
   map.fitBounds(routeLine.getBounds(), { padding: [36, 36] });
+  loadRoadSnappedCorridor(routeLine);
 
   if (mapStyleBtn) {
     mapStyleBtn.addEventListener("click", () => {

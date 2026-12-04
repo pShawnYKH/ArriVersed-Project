@@ -476,7 +476,7 @@ a {
 
 .grid-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -829,20 +829,36 @@ input[type="range"] {
 .table-wrap {
   width: 100%;
   overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-3) transparent;
+}
+
+.table-wrap::-webkit-scrollbar {
+  height: 6px;
+}
+
+.table-wrap::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.table-wrap::-webkit-scrollbar-thumb {
+  background: var(--surface-3);
+  border-radius: 999px;
 }
 
 table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.84rem;
+  font-size: 0.82rem;
 }
 
 th,
 td {
   text-align: left;
-  padding: 10px 12px;
+  padding: 9px 10px;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
+  vertical-align: middle;
 }
 
 th {
@@ -851,6 +867,35 @@ th {
   letter-spacing: 0.05em;
   color: var(--text-dim);
   font-weight: 700;
+}
+
+/* Keep Fleet & Routes tables inside their cards without clipping */
+.grid-2 th,
+.grid-2 td {
+  padding: 8px 6px;
+}
+
+.grid-2 td:nth-child(1) {
+  max-width: 115px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.grid-2 td:nth-child(2) {
+  white-space: normal;
+  min-width: 115px;
+}
+
+.grid-2 td:last-child {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.grid-2 td:last-child .btn-sm {
+  padding: 4px 8px;
+  font-size: 0.74rem;
 }
 
 tbody tr:hover {

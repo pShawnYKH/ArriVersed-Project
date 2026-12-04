@@ -20,9 +20,28 @@ const telemetryNoteEl = document.getElementById("telemetry-sync-note");
 const baysGridEl = document.getElementById("bays-grid");
 const enRouteGridEl = document.getElementById("en-route-grid");
 const filterTabsEl = document.getElementById("filter-tabs");
+const mapEl = document.getElementById("corridor-map");
+const mapStyleBtn = document.getElementById("map-style-btn");
+const mapResetBtn = document.getElementById("map-reset-btn");
 
 const STORAGE_BAYS = "arriversed_watch_bays";
 const STORAGE_TRIPS = "arriversed_watch_trips";
+
+// SLEX & STAR Tollway corridor path: Calamba Crossing Terminal to Batangas City Grand Terminal
+const SOUTHBOUND_PATH = [
+  [14.2059, 121.1566], // Calamba Crossing Terminal
+  [14.1915, 121.1485], // Turbina / SLEX
+  [14.1560, 121.1445], // Sto. Tomas STAR Tollway Entry
+  [14.1180, 121.1455], // Tanauan
+  [14.0750, 121.1550], // Malvar
+  [14.0280, 121.1610], // Balete
+  [13.9520, 121.1570], // Lipa City
+  [13.8930, 121.1320], // San Jose / Ibaan
+  [13.8420, 121.0990], // STAR Tollway South
+  [13.8090, 121.0760], // Balagtas Rotonda
+  [13.7885, 121.0617]  // Batangas City Grand Terminal
+];
+const NORTHBOUND_PATH = [...SOUTHBOUND_PATH].reverse();
 
 function loadSet(key) {
   try {
@@ -59,6 +78,213 @@ let hasLoadedBays = false;
 let hasLoadedEnRoute = false;
 let hasLoadedAlert = false;
 let lastAlertTimestamp = 0;
+
+// Leaflet Map State
+let map = null;
+let streetLayer = null;
+let darkLayer = null;
+let currentMapTheme = "street";
+const busMarkers = new Map();
+
+function initCorridorMap() {
+  if (!mapEl || typeof window.L === "undefined") return;
+
+  map = window.L.map(mapEl, {
+    zoomControl: true,
+    scrollWheelZoom: false
+  });
+
+  streetLayer = window.L.tileLayer(
+    "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+    {
+      attribution: "&copy; OpenStreetMap &copy; CARTO",
+      subdomains: "abcd",
+      maxZoom: 19
+    }
+  );
+
+  darkLayer = window.L.tileLayer(
+    "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+    {
+      attribution: "&copy; OpenStreetMap &copy; CARTO",
+      subdomains: "abcd",
+      maxZoom: 19
+    }
+  );
+
+  streetLayer.addTo(map);
+
+  // Corridor polyline
+  const routeLine = window.L.polyline(SOUTHBOUND_PATH, {
+    color: "#2563eb",
+    weight: 4,
+    opacity: 0.85,
+    lineJoin: "round"
+  }).addTo(map);
+
+  // Terminal markers
+  const calambaIcon = window.L.divIcon({
+    className: "",
+    html: `<div class="av-terminal-pin">Calamba Terminal</div>`,
+    iconSize: [0, 0],
+    iconAnchor: [58, 12]
+  });
+
+  const batangasIcon = window.L.divIcon({
+    className: "",
+    html: `<div class="av-terminal-pin">Batangas Grand Terminal</div>`,
+    iconSize: [0, 0],
+    iconAnchor: [76, 12]
+  });
+
+  window.L.marker(SOUTHBOUND_PATH[0], { icon: calambaIcon })
+    .addTo(map)
+    .bindPopup("<strong>Calamba Crossing Terminal</strong><br/>Origin for Southbound trips");
+
+  window.L.marker(SOUTHBOUND_PATH[SOUTHBOUND_PATH.length - 1], { icon: batangasIcon })
+    .addTo(map)
+    .bindPopup("<strong>Batangas City Grand Terminal</strong><br/>Origin for Northbound trips");
+
+  map.fitBounds(routeLine.getBounds(), { padding: [36, 36] });
+
+  if (mapStyleBtn) {
+    mapStyleBtn.addEventListener("click", () => {
+      if (currentMapTheme === "street") {
+        map.removeLayer(streetLayer);
+        darkLayer.addTo(map);
+        currentMapTheme = "dark";
+        mapStyleBtn.textContent = "Street Map";
+      } else {
+        map.removeLayer(darkLayer);
+        streetLayer.addTo(map);
+        currentMapTheme = "street";
+        mapStyleBtn.textContent = "Dark Map";
+      }
+    });
+  }
+
+  if (mapResetBtn) {
+    mapResetBtn.addEventListener("click", () => {
+      map.fitBounds(routeLine.getBounds(), { padding: [36, 36] });
+    });
+  }
+}
+
+function getPathForTrip(trip, route) {
+  if (trip.routeId === "batangas_to_calamba" || route?.direction === "northbound") {
+    return NORTHBOUND_PATH;
+  }
+  if (trip.routeId === "calamba_to_batangas" || route?.direction === "southbound") {
+    return SOUTHBOUND_PATH;
+  }
+  if (route?.originLat && route?.originLng && route?.destLat && route?.destLng) {
+    return [
+      [Number(route.originLat), Number(route.originLng)],
+      [Number(route.destLat), Number(route.destLng)]
+    ];
+  }
+  return SOUTHBOUND_PATH;
+}
+
+function interpolateAlongPath(points, rawFraction) {
+  const f = Math.max(0, Math.min(1, Number(rawFraction || 0)));
+  if (!points.length) return [14.0, 121.12];
+  if (f <= 0) return points[0];
+  if (f >= 1) return points[points.length - 1];
+
+  const segLengths = [];
+  let totalLen = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    const dLat = points[i + 1][0] - points[i][0];
+    const dLng = points[i + 1][1] - points[i][1];
+    const len = Math.hypot(dLat, dLng);
+    segLengths.push(len);
+    totalLen += len;
+  }
+
+  const targetDist = totalLen * f;
+  let walked = 0;
+  for (let i = 0; i < segLengths.length; i++) {
+    if (walked + segLengths[i] >= targetDist) {
+      const localRatio = segLengths[i] > 0 ? (targetDist - walked) / segLengths[i] : 0;
+      const lat = points[i][0] + (points[i + 1][0] - points[i][0]) * localRatio;
+      const lng = points[i][1] + (points[i + 1][1] - points[i][1]) * localRatio;
+      return [lat, lng];
+    }
+    walked += segLengths[i];
+  }
+
+  return points[points.length - 1];
+}
+
+function getShortBusLabel(vehicleLabel = "Bus") {
+  return vehicleLabel.split("(")[0].trim() || "Bus";
+}
+
+function buildBusPopupHtml(trip, route, metrics) {
+  return `
+    <div style="min-width: 175px;">
+      <div style="font-weight: 700; font-size: 0.88rem; margin-bottom: 2px;">${escapeHtml(trip.vehicleLabel || "Bus")}</div>
+      <div style="color: #93a1b5; margin-bottom: 6px;">${escapeHtml(trip.routeName || route?.name || "Route")}</div>
+      <div><strong>Progress:</strong> ${metrics.pct}%</div>
+      <div><strong>Passengers:</strong> ${trip.passengers ?? 0} / ${trip.capacity ?? 45}</div>
+      <div style="margin-top: 4px; color: #7dd3fc;">${escapeHtml(metrics.text)}</div>
+    </div>
+  `;
+}
+
+function syncMapBusMarkers() {
+  if (!map || typeof window.L === "undefined") return;
+
+  const activeEntries = Object.entries(state.en_route || {}).filter(([, trip]) => {
+    if (state.filter === "all") return true;
+    return trip.routeId === state.filter;
+  });
+
+  const activeIds = new Set(activeEntries.map(([id]) => id));
+
+  // Remove markers for trips that arrived or are filtered out
+  for (const [tripId, marker] of busMarkers.entries()) {
+    if (!activeIds.has(tripId)) {
+      map.removeLayer(marker);
+      busMarkers.delete(tripId);
+    }
+  }
+
+  // Create or update live bus markers
+  for (const [tripId, trip] of activeEntries) {
+    const route = state.routes[trip.routeId] || {};
+    const metrics = getTripProgressMetrics(trip, route);
+    const path = getPathForTrip(trip, route);
+    const pos = interpolateAlongPath(path, metrics.progress);
+    const popupHtml = buildBusPopupHtml(trip, route, metrics);
+
+    if (busMarkers.has(tripId)) {
+      const marker = busMarkers.get(tripId);
+      marker.setLatLng(pos);
+      if (marker.getPopup()) {
+        marker.getPopup().setContent(popupHtml);
+      }
+    } else {
+      const isNorth =
+        trip.routeId === "batangas_to_calamba" || route?.direction === "northbound";
+      const shortLabel = escapeHtml(getShortBusLabel(trip.vehicleLabel));
+      const busIcon = window.L.divIcon({
+        className: "",
+        html: `<div class="av-bus-pin ${isNorth ? "northbound" : ""}"><span class="av-bus-pin-dot"></span>${shortLabel}</div>`,
+        iconSize: [0, 0],
+        iconAnchor: [44, 12]
+      });
+
+      const marker = window.L.marker(pos, { icon: busIcon, zIndexOffset: 500 })
+        .addTo(map)
+        .bindPopup(popupHtml);
+      busMarkers.set(tripId, marker);
+    }
+  }
+}
+
+initCorridorMap();
 
 function updateClock() {
   clockEl.textContent = new Date().toLocaleTimeString([], {
@@ -104,6 +330,7 @@ filterTabsEl.addEventListener("click", (e) => {
   btn.classList.add("active");
   renderBays();
   renderEnRoute();
+  syncMapBusMarkers();
 });
 
 // Per-Bay subscription click handler
@@ -132,9 +359,21 @@ baysGridEl.addEventListener("click", async (e) => {
   renderBays();
 });
 
-// Per-Trip subscription click handler
+// Per-Trip subscription and map-locate click handlers
 if (enRouteGridEl) {
   enRouteGridEl.addEventListener("click", async (e) => {
+    const locateBtn = e.target.closest("button[data-locate-trip]");
+    if (locateBtn) {
+      const tripId = locateBtn.dataset.locateTrip;
+      const marker = busMarkers.get(tripId);
+      if (map && marker) {
+        document.getElementById("corridor-map-section")?.scrollIntoView({ behavior: "smooth", block: "center" });
+        map.flyTo(marker.getLatLng(), 13, { duration: 0.7 });
+        marker.openPopup();
+      }
+      return;
+    }
+
     const btn = e.target.closest("button[data-watch-trip]");
     if (!btn) return;
     const tripId = btn.dataset.watchTrip;
@@ -256,6 +495,7 @@ function getTripProgressMetrics(trip, route) {
 
   if (remainingMs <= 0) {
     return {
+      progress: 1,
       pct: 100,
       text: "Arriving at destination terminal"
     };
@@ -275,6 +515,7 @@ function getTripProgressMetrics(trip, route) {
     trip.progressUpdatedAt && trip.progressUpdatedAt > trip.departedAt ? " | Live traffic" : "";
 
   return {
+    progress: liveProgress,
     pct,
     text: `${pct}% of trip${kmText} | ~${mins}m ${String(secs).padStart(2, "0")}s left${syncedTag}`
   };
@@ -418,6 +659,13 @@ function renderEnRoute() {
               <span class="pill status-DEPARTED">On Road</span>
               <button
                 type="button"
+                class="btn btn-sm"
+                data-locate-trip="${escapeHtml(tripId)}"
+              >
+                Show on map
+              </button>
+              <button
+                type="button"
                 class="btn btn-sm btn-watch ${isTracking ? "is-watching" : ""}"
                 data-watch-trip="${escapeHtml(tripId)}"
               >
@@ -453,7 +701,6 @@ function checkBayNotifications(nextBays) {
     const prev = prevBays[bayId];
     if (!prev) continue;
 
-    // Only alert for bays the commuter explicitly subscribed to
     if (!watchedBays.has(bayId)) continue;
 
     const bayName = bay.name || bayId;
@@ -501,12 +748,10 @@ function checkBayNotifications(nextBays) {
 }
 
 function checkEnRouteNotifications(nextEnRoute) {
-  // 1. Newly departed buses (notify if commuter was watching that bay)
   for (const [tripId, trip] of Object.entries(nextEnRoute)) {
     if (prevEnRoute[tripId]) continue;
     if (!watchedBays.has(trip.bayId)) continue;
 
-    // Automatically track the bus that just left their watched bay
     watchedTrips.add(tripId);
     saveSet(STORAGE_TRIPS, watchedTrips);
     syncNotifyButton();
@@ -519,7 +764,6 @@ function checkEnRouteNotifications(nextEnRoute) {
     });
   }
 
-  // 2. Arrived buses (trip removed from en_route while commuter was tracking it)
   for (const [tripId, oldTrip] of Object.entries(prevEnRoute)) {
     if (nextEnRoute[tripId]) continue;
     if (!watchedTrips.has(tripId)) continue;
@@ -539,6 +783,7 @@ function checkEnRouteNotifications(nextEnRoute) {
   prevEnRoute = nextEnRoute;
 }
 
+// Tick en-route cards and live map markers every second
 setInterval(() => {
   document.querySelectorAll("[data-countdown-trip]").forEach((el) => {
     const tripId = el.dataset.countdownTrip;
@@ -551,6 +796,8 @@ setInterval(() => {
     const bar = document.querySelector(`[data-progress-trip="${tripId}"]`);
     if (bar) bar.style.width = `${metrics.pct}%`;
   });
+
+  syncMapBusMarkers();
 }, 1000);
 
 // Live Firebase Listeners
@@ -580,6 +827,7 @@ onValue(ref(db, dbPath("routes")), (snap) => {
   renderTelemetry();
   renderBays();
   renderEnRoute();
+  syncMapBusMarkers();
 });
 
 onValue(ref(db, dbPath("vehicles")), (snap) => {
@@ -593,7 +841,6 @@ onValue(ref(db, dbPath("en_route")), (snap) => {
     checkEnRouteNotifications(nextEnRoute);
   } else {
     prevEnRoute = nextEnRoute;
-    // Clean up stale watched trip IDs no longer on the road
     let pruned = false;
     for (const id of [...watchedTrips]) {
       if (!nextEnRoute[id]) {
@@ -610,6 +857,7 @@ onValue(ref(db, dbPath("en_route")), (snap) => {
   state.en_route = nextEnRoute;
   renderEnRoute();
   renderBays();
+  syncMapBusMarkers();
 });
 
 onValue(ref(db, dbPath("service_alert")), (snap) => {

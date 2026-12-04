@@ -795,3 +795,145 @@ tbody tr:hover {
     font-size: 1.5rem;
   }
 }
+
+.map-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.map-card {
+  padding: 12px;
+}
+
+.corridor-map {
+  width: 100%;
+  height: 390px;
+  border-radius: var(--radius);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: #0d131d;
+  position: relative;
+  z-index: 1;
+}
+
+.map-legend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 10px 4px 2px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.map-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.dot-terminal {
+  background: #f59e0b;
+  border: 2px solid #090c11;
+}
+
+.dot-south {
+  background: #2563eb;
+}
+
+.dot-north {
+  background: #10b981;
+}
+
+/* Custom Leaflet Markers & Popups */
+.av-terminal-pin {
+  background: #090c11;
+  color: #f8fafc;
+  border: 2px solid #f59e0b;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-family: "Plus Jakarta Sans", sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.av-terminal-pin::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+}
+
+.av-bus-pin {
+  background: #2563eb;
+  color: #ffffff;
+  border: 2px solid #ffffff;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.av-bus-pin.northbound {
+  background: #059669;
+}
+
+.av-bus-pin-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffffff;
+  animation: avPulse 1.6s infinite;
+}
+
+@keyframes avPulse {
+  0% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(1.35); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+.leaflet-popup-content-wrapper {
+  background: #11161f;
+  color: #f3f6fb;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);
+}
+
+.leaflet-popup-tip {
+  background: #11161f;
+}
+
+.leaflet-popup-content {
+  margin: 10px 12px;
+  font-family: "Plus Jakarta Sans", sans-serif;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+@media (max-width: 640px) {
+  .corridor-map {
+    height: 300px;
+  }
+}

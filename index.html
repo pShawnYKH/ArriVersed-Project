@@ -6,6 +6,11 @@
   <meta name="theme-color" content="#090c11" />
   <title>ArriVersed | Calamba & Batangas City Bus Departures</title>
   <link rel="manifest" href="./manifest.json" />
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
   <link rel="stylesheet" href="./css/styles.css" />
 </head>
 <body>
@@ -58,6 +63,27 @@
       </div>
     </section>
 
+    <section class="section" id="corridor-map-section">
+      <div class="section-header">
+        <div>
+          <h2>Live Route Map</h2>
+          <span class="hint-text">Estimated bus positions along SLEX & STAR Tollway (traffic-synced)</span>
+        </div>
+        <div class="map-controls">
+          <button id="map-style-btn" class="btn btn-sm" type="button">Dark Map</button>
+          <button id="map-reset-btn" class="btn btn-sm" type="button">Reset View</button>
+        </div>
+      </div>
+      <div class="card map-card">
+        <div id="corridor-map" class="corridor-map" aria-label="Calamba to Batangas City bus route map"></div>
+        <div class="map-legend">
+          <span><i class="legend-dot dot-terminal"></i> Terminal</span>
+          <span><i class="legend-dot dot-south"></i> Southbound (to Batangas)</span>
+          <span><i class="legend-dot dot-north"></i> Northbound (to Calamba)</span>
+        </div>
+      </div>
+    </section>
+
     <section class="section">
       <div class="section-header">
         <h2>On the Road</h2>
@@ -74,6 +100,10 @@
     </footer>
   </main>
 
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+  ></script>
   <script type="module" src="./js/commuter.js"></script>
 </body>
 </html>

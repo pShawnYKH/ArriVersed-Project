@@ -10,7 +10,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
 </head>
-<body>
+<body class="dispatch-body">
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
@@ -28,7 +28,7 @@
     </div>
   </header>
 
-  <main class="container">
+  <main class="container ops-container">
     <!-- Login View -->
     <section id="auth-section" class="auth-wrapper">
       <div class="card">
@@ -51,328 +51,527 @@
       </div>
     </section>
 
-    <!-- Protected Dashboard -->
-    <div id="dashboard-section" class="hidden">
-      <!-- Shift Summary -->
-      <section class="section">
-        <div class="kpi-grid">
-          <div class="card kpi-card">
-            <div class="kpi-label">Trips Dispatched</div>
-            <div id="kpi-trips" class="kpi-value">0</div>
-          </div>
-          <div class="card kpi-card">
-            <div class="kpi-label">Passengers Moved</div>
-            <div id="kpi-passengers" class="kpi-value">0</div>
-          </div>
-          <div class="card kpi-card">
-            <div class="kpi-label">Avg. Load</div>
-            <div id="kpi-load" class="kpi-value">0%</div>
-          </div>
-          <div class="card kpi-card">
-            <div class="kpi-label">Open Bays</div>
-            <div id="kpi-active-bays" class="kpi-value">0 / 0</div>
-          </div>
-        </div>
+    <!-- Protected Operations Dashboard -->
+    <div id="dashboard-section" class="ops-shell hidden">
+      <!-- Left Icon Rail (Desktop) / Bottom Nav Bar (Mobile) -->
+      <nav class="ops-rail" aria-label="Dispatcher sections">
+        <button type="button" class="ops-rail-btn active" data-desk-tab="overview" title="Bays & Road" aria-label="Bays and Road">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+          </svg>
+          <span>Bays</span>
+        </button>
 
-        <!-- Passenger Advisory Broadcaster -->
-        <div class="card">
-          <div class="section-header" style="margin-bottom: 10px;">
-            <h3>Passenger Advisory</h3>
-            <span id="alert-current-status" class="hint-text">No active advisory</span>
-          </div>
-          <form id="alert-form">
-            <div class="form-grid" style="align-items: end;">
-              <div>
-                <label for="alert-level">Priority</label>
-                <select id="alert-level">
-                  <option value="info">Notice (Boarding / Schedule)</option>
-                  <option value="warning" selected>Delay (Traffic / Rain)</option>
-                  <option value="urgent">Urgent (Hold / Final Call)</option>
-                </select>
-              </div>
-              <div style="grid-column: span 2;">
-                <label for="alert-message">Message to Waiting Passengers</label>
-                <input
-                  id="alert-message"
-                  type="text"
-                  maxlength="160"
-                  required
-                  placeholder="e.g., Heavy rain along STAR Tollway. Expect 15 min delay."
-                />
-              </div>
-            </div>
-            <div class="control-row" style="margin-top: 10px;">
-              <button type="submit" class="btn btn-warning btn-sm">Post Advisory</button>
-              <button type="button" id="alert-clear-btn" class="btn btn-sm">Clear Advisory</button>
-            </div>
-          </form>
-        </div>
-      </section>
+        <button type="button" class="ops-rail-btn" data-desk-tab="camera" id="rail-camera-btn" title="AI Camera Counter" aria-label="AI Camera Counter">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/>
+            <rect x="2" y="6" width="14" height="12" rx="2"/>
+          </svg>
+          <span>Camera</span>
+          <i class="ops-rail-dot dot-live" aria-hidden="true"></i>
+        </button>
 
-      <!-- Loading Bays -->
-      <section class="section">
-        <div class="section-header">
-          <h2>Loading Bays</h2>
-          <div class="map-controls">
-            <button id="add-bay-btn" type="button" class="btn btn-success btn-sm">+ Add Bay</button>
+        <button type="button" class="ops-rail-btn" data-desk-tab="fleet" title="Fleet & Routes" aria-label="Fleet and Routes">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 6v6"/><path d="M16 6v6"/><path d="M2 12h19.6"/>
+            <path d="M18 18h3s.5-1.7.8-2.8c.1-.4.2-.8.2-1.2 0-.4-.1-.8-.2-1.2l-1.4-5C20.1 6.8 19.1 6 18 6H4a2 2 0 0 0-2 2v10h3"/>
+            <circle cx="7" cy="18" r="2"/><path d="M9 18h5"/><circle cx="16" cy="18" r="2"/>
+          </svg>
+          <span>Fleet</span>
+        </button>
+
+        <button type="button" class="ops-rail-btn" data-desk-tab="logs" title="Dispatch Log" aria-label="Dispatch Log">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect width="8" height="4" x="8" y="2" rx="1" ry="1"/>
+            <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
+            <path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>
+          </svg>
+          <span>Logs</span>
+        </button>
+
+        <button type="button" class="ops-rail-btn" data-desk-tab="advisory" id="rail-advisory-btn" title="Passenger Advisory" aria-label="Passenger Advisory">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/>
+            <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+          </svg>
+          <span>Alerts</span>
+          <i class="ops-rail-dot dot-warn" aria-hidden="true"></i>
+        </button>
+      </nav>
+
+      <!-- Main Workspace -->
+      <div class="ops-main">
+        <!-- Compact Top KPI Pills & Global Controls -->
+        <div class="ops-topbar-strip">
+          <div class="ops-kpi-pills">
+            <div class="ops-kpi-pill">
+              <span class="ops-kpi-dot dot-sky"></span>
+              <span class="ops-kpi-name">Trips</span>
+              <strong id="kpi-trips" class="mono">0</strong>
+            </div>
+            <div class="ops-kpi-pill">
+              <span class="ops-kpi-dot dot-green"></span>
+              <span class="ops-kpi-name">Moved</span>
+              <strong id="kpi-passengers" class="mono">0</strong>
+            </div>
+            <div class="ops-kpi-pill">
+              <span class="ops-kpi-dot dot-amber"></span>
+              <span class="ops-kpi-name">Avg Load</span>
+              <strong id="kpi-load" class="mono">0%</strong>
+            </div>
+            <div class="ops-kpi-pill">
+              <span class="ops-kpi-dot dot-slate"></span>
+              <span class="ops-kpi-name">Open Bays</span>
+              <strong id="kpi-active-bays" class="mono">0 / 0</strong>
+            </div>
+          </div>
+
+          <div class="ops-global-actions">
+            <label class="ops-switch" title="Stack all panels on one page">
+              <span>Show all</span>
+              <input type="checkbox" id="ops-show-all-toggle" />
+              <span class="ops-switch-track"></span>
+            </label>
             <button id="sync-telemetry-btn" type="button" class="btn btn-primary btn-sm">Refresh Road &amp; Weather</button>
           </div>
         </div>
-        <p id="telemetry-status" class="hint-text" style="margin-bottom: 12px;">
+
+        <p id="telemetry-status" class="hint-text ops-telemetry-note">
           Traffic and weather refresh automatically every 5 minutes.
         </p>
-        <div id="dispatcher-bays-grid" class="grid-bays"></div>
-      </section>
 
-      <!-- Active En Route Buses -->
-      <section class="section">
-        <div class="section-header">
-          <h2>Buses on the Road</h2>
-          <span class="hint-text">Arriving units automatically return to the destination terminal queue</span>
+        <!-- PANEL 1: Operations (Loading Bays + Buses on the Road) -->
+        <div class="ops-panel active" data-desk-panel="overview">
+          <section class="section">
+            <div class="ops-toolbar">
+              <div>
+                <h2 class="ops-heading">Operations Dashboard</h2>
+                <span class="hint-text">Live loading bay seats, queue counts, and dispatch rotation</span>
+              </div>
+              <button id="add-bay-btn" type="button" class="btn btn-success btn-sm">+ Add Bay</button>
+            </div>
+
+            <!-- Haulix-style Status Filter Strip -->
+            <div class="ops-filter-bar" id="bay-status-filters" role="tablist" aria-label="Filter bays by status">
+              <button type="button" class="ops-filter-pill active" data-bay-filter="ALL">All <span class="ops-count" data-count-for="ALL">0</span></button>
+              <button type="button" class="ops-filter-pill" data-bay-filter="BOARDING">Boarding <span class="ops-count" data-count-for="BOARDING">0</span></button>
+              <button type="button" class="ops-filter-pill" data-bay-filter="QUEUED">Standby <span class="ops-count" data-count-for="QUEUED">0</span></button>
+              <button type="button" class="ops-filter-pill" data-bay-filter="FULL">Full <span class="ops-count" data-count-for="FULL">0</span></button>
+              <button type="button" class="ops-filter-pill" data-bay-filter="OUT_OF_SERVICE">Closed <span class="ops-count" data-count-for="OUT_OF_SERVICE">0</span></button>
+            </div>
+
+            <div id="dispatcher-bays-grid" class="grid-bays" data-bay-filter="ALL"></div>
+            <div id="bay-filter-empty" class="card hint-text hidden" style="margin-top: 12px;">No loading bays match this status filter.</div>
+          </section>
+
+          <section class="section">
+            <div class="section-header">
+              <h2>Buses on the Road</h2>
+              <span class="hint-text">Arriving units automatically return to the destination terminal queue</span>
+            </div>
+            <div id="dispatcher-en-route-grid" class="grid-bays">
+              <div class="card hint-text">No buses currently on the road.</div>
+            </div>
+          </section>
         </div>
-        <div id="dispatcher-en-route-grid" class="grid-bays">
-          <div class="card hint-text">No buses currently on the road.</div>
-        </div>
-      </section>
 
-      <!-- Camera Passenger Counter -->
-      <section class="section">
-        <div class="section-header">
-          <h2>Camera Passenger Counter</h2>
-          <span id="ai-status" class="pill status-QUEUED">Standby</span>
-        </div>
-        <div class="card">
-          <div class="form-grid" style="align-items: end;">
-            <div>
-              <label for="ai-bay-select">Assigned Bay</label>
-              <select id="ai-bay-select"></select>
+        <!-- PANEL 2: AI Camera Counter -->
+        <div class="ops-panel" data-desk-panel="camera">
+          <section class="section">
+            <div class="section-header">
+              <div>
+                <h2 class="ops-heading">Camera Passenger Counter</h2>
+                <span class="hint-text">Runs live in the background even when you switch to another tab</span>
+              </div>
+              <span id="ai-status" class="pill status-QUEUED">Standby</span>
             </div>
-            <div>
-              <label for="ai-autosync">Seat Sync Mode</label>
-              <select id="ai-autosync">
-                <option value="on">Auto-update bay count</option>
-                <option value="off">Preview only (manual buttons)</option>
-              </select>
-            </div>
-            <div>
-              <label for="ai-mode">Counting Mode</label>
-              <select id="ai-mode">
-                <option value="count">People in view (2s hold)</option>
-                <option value="line">Entry / Exit walk-through (+1 / -1)</option>
-              </select>
-            </div>
-            <div>
-              <label for="ai-quality">Detection Quality</label>
-              <select id="ai-quality">
-                <option value="320">Fast</option>
-                <option value="480" selected>Balanced</option>
-                <option value="640">Accurate (slower)</option>
-              </select>
-            </div>
-            <div class="control-row" style="margin-top: 0;">
-              <button id="ai-start-btn" type="button" class="btn btn-success">Start Camera</button>
-              <button id="ai-stop-btn" type="button" class="btn btn-danger" disabled>Stop</button>
-            </div>
-          </div>
 
-          <div id="ai-line-controls" class="form-grid hidden" style="align-items: end;">
-            <div>
-              <label for="ai-direction">Which way is IN?</label>
-              <select id="ai-direction">
-                <option value="down">Moving down the screen = IN</option>
-                <option value="up">Moving up the screen = IN</option>
-                <option value="right">Moving right across the screen = IN</option>
-                <option value="left">Moving left across the screen = IN</option>
-                <option value="closer">Coming closer to the camera = IN</option>
-                <option value="away">Moving away from the camera = IN</option>
-              </select>
-            </div>
-            <div>
-              <label for="ai-travel">Movement needed: <span id="ai-travel-label" class="mono">25%</span></label>
-              <input id="ai-travel" type="range" min="10" max="60" value="25" />
-            </div>
-            <div class="control-row" style="margin-top: 0;">
-              <button type="button" id="ai-reset-tally" class="btn btn-sm">Reset Tally</button>
-              <button type="button" id="ai-test-in" class="btn btn-sm btn-success">Test IN +1</button>
-              <button type="button" id="ai-test-out" class="btn btn-sm btn-danger">Test OUT -1</button>
-            </div>
-          </div>
-
-          <div id="ai-line-hint" class="hint-text hidden" style="margin-bottom: 10px;">
-            Each person gets an orange trail on the video. Moving far enough in the IN direction counts +1; moving the opposite way counts -1.
-          </div>
-
-          <div class="ai-viewport">
-            <video id="ai-video" playsinline muted></video>
-            <canvas id="ai-canvas"></canvas>
-            <div class="ai-count-overlay" aria-live="polite">
-              <span id="ai-live-count" class="ai-count-num mono">0</span>
-              <span class="ai-count-label">in view</span>
-            </div>
-          </div>
-
-          <div id="ai-target-info" class="hint-text" style="margin-top: 12px;" aria-live="polite"></div>
-
-          <div class="ai-stats">
-            <div>
-              <div class="kpi-label">Live Detection</div>
-              <div id="ai-live-count-2" class="kpi-value">--</div>
-            </div>
-            <div id="ai-stable-box">
-              <div class="kpi-label">Stable Count</div>
-              <div id="ai-stable-count" class="kpi-value">--</div>
-            </div>
-            <div id="ai-tally-box" class="hidden">
-              <div class="kpi-label">Boarded (IN)</div>
-              <div id="ai-in-count" class="kpi-value" style="color: #6ee7b7;">0</div>
-            </div>
-            <div id="ai-tally-box-out" class="hidden">
-              <div class="kpi-label">Got Off (OUT)</div>
-              <div id="ai-out-count" class="kpi-value" style="color: #fca5a5;">0</div>
-            </div>
-            <div id="ai-tally-box-net" class="hidden">
-              <div class="kpi-label">Net Change</div>
-              <div id="ai-net-count" class="kpi-value">0</div>
-            </div>
-          </div>
-
-          <div id="ai-log" class="ai-log mono" aria-live="polite">
-            <div class="hint-text">Live counting events will appear here.</div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Fleet & Routes -->
-      <section class="section">
-        <div class="section-header">
-          <h2>Fleet &amp; Routes</h2>
-        </div>
-        <div class="grid-2">
-          <div class="card">
-            <h3 style="margin-bottom: 10px;">Buses</h3>
-            <form id="vehicle-form">
-              <div class="form-grid">
+            <div class="card">
+              <div class="form-grid" style="align-items: end;">
                 <div>
-                  <label for="veh-id">Bus ID</label>
-                  <input id="veh-id" required placeholder="veh_07" />
+                  <label for="ai-bay-select">Assigned Bay</label>
+                  <select id="ai-bay-select"></select>
                 </div>
                 <div>
-                  <label for="veh-unit">Bus Name / Body No.</label>
-                  <input id="veh-unit" required placeholder="JAPS #206" />
+                  <label for="ai-autosync">Seat Sync Mode</label>
+                  <select id="ai-autosync">
+                    <option value="on">Auto-update bay count</option>
+                    <option value="off">Preview only (manual buttons)</option>
+                  </select>
                 </div>
                 <div>
-                  <label for="veh-plate">Plate Number</label>
-                  <input id="veh-plate" required placeholder="NDF-9012" />
+                  <label for="ai-mode">Counting Mode</label>
+                  <select id="ai-mode">
+                    <option value="count">People in view (2s hold)</option>
+                    <option value="line">Entry / Exit walk-through (+1 / -1)</option>
+                  </select>
                 </div>
                 <div>
-                  <label for="veh-cap">Seats</label>
-                  <input id="veh-cap" type="number" min="1" max="100" value="45" required />
+                  <label for="ai-quality">Detection Quality</label>
+                  <select id="ai-quality">
+                    <option value="320">Fast</option>
+                    <option value="480" selected>Balanced</option>
+                    <option value="640">Accurate (slower)</option>
+                  </select>
+                </div>
+                <div class="control-row" style="margin-top: 0;">
+                  <button id="ai-start-btn" type="button" class="btn btn-success">Start Camera</button>
+                  <button id="ai-stop-btn" type="button" class="btn btn-danger" disabled>Stop</button>
                 </div>
               </div>
-              <button type="submit" class="btn btn-primary btn-sm">Save Bus</button>
-            </form>
-            <div class="table-wrap" style="margin-top: 14px;">
-              <table>
-                <thead>
-                  <tr><th>ID</th><th>Bus &amp; Status</th><th>Plate</th><th>Seats</th><th></th></tr>
-                </thead>
-                <tbody id="vehicles-tbody"></tbody>
-              </table>
-            </div>
-          </div>
 
-          <div class="card">
-            <h3 style="margin-bottom: 10px;">Routes</h3>
-            <form id="route-form">
-              <div class="form-grid">
+              <div id="ai-line-controls" class="form-grid hidden" style="align-items: end;">
                 <div>
-                  <label for="route-id">Route ID</label>
-                  <input id="route-id" required placeholder="calamba_to_lipa" />
+                  <label for="ai-direction">Which way is IN?</label>
+                  <select id="ai-direction">
+                    <option value="down">Moving down the screen = IN</option>
+                    <option value="up">Moving up the screen = IN</option>
+                    <option value="right">Moving right across the screen = IN</option>
+                    <option value="left">Moving left across the screen = IN</option>
+                    <option value="closer">Coming closer to the camera = IN</option>
+                    <option value="away">Moving away from the camera = IN</option>
+                  </select>
                 </div>
                 <div>
-                  <label for="route-name">Route Label</label>
-                  <input id="route-name" required placeholder="Calamba to Lipa" />
+                  <label for="ai-travel">Movement needed: <span id="ai-travel-label" class="mono">25%</span></label>
+                  <input id="ai-travel" type="range" min="10" max="60" value="25" />
                 </div>
-                <div>
-                  <label for="route-olat">Origin Lat</label>
-                  <input id="route-olat" type="number" step="any" required value="14.2059" />
-                </div>
-                <div>
-                  <label for="route-olng">Origin Lng</label>
-                  <input id="route-olng" type="number" step="any" required value="121.1566" />
-                </div>
-                <div>
-                  <label for="route-dlat">Dest Lat</label>
-                  <input id="route-dlat" type="number" step="any" required value="13.7885" />
-                </div>
-                <div>
-                  <label for="route-dlng">Dest Lng</label>
-                  <input id="route-dlng" type="number" step="any" required value="121.0617" />
+                <div class="control-row" style="margin-top: 0;">
+                  <button type="button" id="ai-reset-tally" class="btn btn-sm">Reset Tally</button>
+                  <button type="button" id="ai-test-in" class="btn btn-sm btn-success">Test IN +1</button>
+                  <button type="button" id="ai-test-out" class="btn btn-sm btn-danger">Test OUT -1</button>
                 </div>
               </div>
-              <button type="submit" class="btn btn-primary btn-sm">Save Route</button>
-            </form>
-            <div class="table-wrap" style="margin-top: 14px;">
+
+              <div id="ai-line-hint" class="hint-text hidden" style="margin-bottom: 10px;">
+                Each person gets an orange trail on the video. Moving far enough in the IN direction counts +1; moving the opposite way counts -1.
+              </div>
+
+              <div class="ai-viewport">
+                <video id="ai-video" playsinline muted></video>
+                <canvas id="ai-canvas"></canvas>
+                <div class="ai-count-overlay" aria-live="polite">
+                  <span id="ai-live-count" class="ai-count-num mono">0</span>
+                  <span class="ai-count-label">in view</span>
+                </div>
+              </div>
+
+              <div id="ai-target-info" class="hint-text" style="margin-top: 12px;" aria-live="polite"></div>
+
+              <div class="ai-stats">
+                <div>
+                  <div class="kpi-label">Live Detection</div>
+                  <div id="ai-live-count-2" class="kpi-value">--</div>
+                </div>
+                <div id="ai-stable-box">
+                  <div class="kpi-label">Stable Count</div>
+                  <div id="ai-stable-count" class="kpi-value">--</div>
+                </div>
+                <div id="ai-tally-box" class="hidden">
+                  <div class="kpi-label">Boarded (IN)</div>
+                  <div id="ai-in-count" class="kpi-value" style="color: #6ee7b7;">0</div>
+                </div>
+                <div id="ai-tally-box-out" class="hidden">
+                  <div class="kpi-label">Got Off (OUT)</div>
+                  <div id="ai-out-count" class="kpi-value" style="color: #fca5a5;">0</div>
+                </div>
+                <div id="ai-tally-box-net" class="hidden">
+                  <div class="kpi-label">Net Change</div>
+                  <div id="ai-net-count" class="kpi-value">0</div>
+                </div>
+              </div>
+
+              <div id="ai-log" class="ai-log mono" aria-live="polite">
+                <div class="hint-text">Live counting events will appear here.</div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- PANEL 3: Fleet & Routes CRUD -->
+        <div class="ops-panel" data-desk-panel="fleet">
+          <section class="section">
+            <div class="section-header">
+              <div>
+                <h2 class="ops-heading">Fleet &amp; Routes</h2>
+                <span class="hint-text">Manage buses, seat capacities, and corridor coordinates</span>
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="card">
+                <h3 style="margin-bottom: 10px;">Buses</h3>
+                <form id="vehicle-form">
+                  <div class="form-grid">
+                    <div>
+                      <label for="veh-id">Bus ID</label>
+                      <input id="veh-id" required placeholder="veh_07" />
+                    </div>
+                    <div>
+                      <label for="veh-unit">Bus Name / Body No.</label>
+                      <input id="veh-unit" required placeholder="JAPS #206" />
+                    </div>
+                    <div>
+                      <label for="veh-plate">Plate Number</label>
+                      <input id="veh-plate" required placeholder="NDF-9012" />
+                    </div>
+                    <div>
+                      <label for="veh-cap">Seats</label>
+                      <input id="veh-cap" type="number" min="1" max="100" value="45" required />
+                    </div>
+                  </div>
+                  <button type="submit" class="btn btn-primary btn-sm">Save Bus</button>
+                </form>
+                <div class="table-wrap" style="margin-top: 14px;">
+                  <table>
+                    <thead>
+                      <tr><th>ID</th><th>Bus &amp; Status</th><th>Plate</th><th>Seats</th><th></th></tr>
+                    </thead>
+                    <tbody id="vehicles-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="card">
+                <h3 style="margin-bottom: 10px;">Routes</h3>
+                <form id="route-form">
+                  <div class="form-grid">
+                    <div>
+                      <label for="route-id">Route ID</label>
+                      <input id="route-id" required placeholder="calamba_to_lipa" />
+                    </div>
+                    <div>
+                      <label for="route-name">Route Label</label>
+                      <input id="route-name" required placeholder="Calamba to Lipa" />
+                    </div>
+                    <div>
+                      <label for="route-olat">Origin Lat</label>
+                      <input id="route-olat" type="number" step="any" required value="14.2059" />
+                    </div>
+                    <div>
+                      <label for="route-olng">Origin Lng</label>
+                      <input id="route-olng" type="number" step="any" required value="121.1566" />
+                    </div>
+                    <div>
+                      <label for="route-dlat">Dest Lat</label>
+                      <input id="route-dlat" type="number" step="any" required value="13.7885" />
+                    </div>
+                    <div>
+                      <label for="route-dlng">Dest Lng</label>
+                      <input id="route-dlng" type="number" step="any" required value="121.0617" />
+                    </div>
+                  </div>
+                  <button type="submit" class="btn btn-primary btn-sm">Save Route</button>
+                </form>
+                <div class="table-wrap" style="margin-top: 14px;">
+                  <table>
+                    <thead>
+                      <tr><th>ID</th><th>Route</th><th>ETA</th><th>Weather</th><th></th></tr>
+                    </thead>
+                    <tbody id="routes-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- PANEL 4: Dispatch Log -->
+        <div class="ops-panel" data-desk-panel="logs">
+          <section class="section">
+            <div class="section-header">
+              <div>
+                <h2 class="ops-heading">Dispatch Log</h2>
+                <span class="hint-text">Recorded departures, manual entries, and CSV export</span>
+              </div>
+              <button id="export-csv-btn" type="button" class="btn btn-success btn-sm">Download CSV</button>
+            </div>
+            <div class="card" style="margin-bottom: 14px;">
+              <h3 id="log-form-title" style="margin-bottom: 10px;">Add Trip Log (manual entry)</h3>
+              <form id="log-form">
+                <input type="hidden" id="log-id" />
+                <div class="form-grid">
+                  <div><label for="log-time">Time Left</label><input id="log-time" type="datetime-local" /></div>
+                  <div><label for="log-bay">Bay</label><input id="log-bay" required placeholder="Bay 01" /></div>
+                  <div><label for="log-route">Route</label><input id="log-route" required placeholder="Calamba to Batangas City" /></div>
+                  <div><label for="log-bus">Bus</label><input id="log-bus" required placeholder="JAPS #206 (NDF-9012)" /></div>
+                  <div><label for="log-pax">Passengers</label><input id="log-pax" type="number" min="0" required value="0" /></div>
+                  <div><label for="log-cap">Capacity</label><input id="log-cap" type="number" min="1" required value="45" /></div>
+                  <div><label for="log-eta">ETA (mins)</label><input id="log-eta" type="number" min="0" value="60" /></div>
+                  <div><label for="log-weather">Weather</label><input id="log-weather" placeholder="29C Clear Sky" /></div>
+                </div>
+                <div class="control-row" style="margin-top: 4px;">
+                  <button type="submit" class="btn btn-primary btn-sm">Save Log</button>
+                  <button type="button" id="log-cancel" class="btn btn-sm hidden">Cancel Edit</button>
+                </div>
+              </form>
+            </div>
+            <div class="card table-wrap">
               <table>
                 <thead>
-                  <tr><th>ID</th><th>Route</th><th>ETA</th><th>Weather</th><th></th></tr>
+                  <tr>
+                    <th>Time Left</th>
+                    <th>Bay</th>
+                    <th>Route</th>
+                    <th>Bus</th>
+                    <th>Load</th>
+                    <th>ETA</th>
+                    <th>Weather</th>
+                    <th></th>
+                  </tr>
                 </thead>
-                <tbody id="routes-tbody"></tbody>
+                <tbody id="logs-tbody">
+                  <tr><td colspan="8" class="hint-text">No trips dispatched yet.</td></tr>
+                </tbody>
               </table>
             </div>
-          </div>
+          </section>
         </div>
-      </section>
 
-      <!-- Dispatch Log -->
-      <section class="section">
-        <div class="section-header">
-          <h2>Dispatch Log</h2>
-          <button id="export-csv-btn" type="button" class="btn btn-success btn-sm">Download CSV</button>
-        </div>
-        <div class="card" style="margin-bottom: 14px;">
-          <h3 id="log-form-title" style="margin-bottom: 10px;">Add Trip Log (manual entry)</h3>
-          <form id="log-form">
-            <input type="hidden" id="log-id" />
-            <div class="form-grid">
-              <div><label for="log-time">Time Left</label><input id="log-time" type="datetime-local" /></div>
-              <div><label for="log-bay">Bay</label><input id="log-bay" required placeholder="Bay 01" /></div>
-              <div><label for="log-route">Route</label><input id="log-route" required placeholder="Calamba to Batangas City" /></div>
-              <div><label for="log-bus">Bus</label><input id="log-bus" required placeholder="JAPS #206 (NDF-9012)" /></div>
-              <div><label for="log-pax">Passengers</label><input id="log-pax" type="number" min="0" required value="0" /></div>
-              <div><label for="log-cap">Capacity</label><input id="log-cap" type="number" min="1" required value="45" /></div>
-              <div><label for="log-eta">ETA (mins)</label><input id="log-eta" type="number" min="0" value="60" /></div>
-              <div><label for="log-weather">Weather</label><input id="log-weather" placeholder="29C Clear Sky" /></div>
+        <!-- PANEL 5: Passenger Advisory Broadcaster -->
+        <div class="ops-panel" data-desk-panel="advisory">
+          <section class="section">
+            <div class="section-header">
+              <div>
+                <h2 class="ops-heading">Passenger Advisory</h2>
+                <span class="hint-text">Broadcast live terminal notices to every commuter screen</span>
+              </div>
+              <span id="alert-current-status" class="hint-text">No active advisory</span>
             </div>
-            <div class="control-row" style="margin-top: 4px;">
-              <button type="submit" class="btn btn-primary btn-sm">Save Log</button>
-              <button type="button" id="log-cancel" class="btn btn-sm hidden">Cancel Edit</button>
+            <div class="card">
+              <form id="alert-form">
+                <div class="form-grid" style="align-items: end;">
+                  <div>
+                    <label for="alert-level">Priority</label>
+                    <select id="alert-level">
+                      <option value="info">Notice (Boarding / Schedule)</option>
+                      <option value="warning" selected>Delay (Traffic / Rain)</option>
+                      <option value="urgent">Urgent (Hold / Final Call)</option>
+                    </select>
+                  </div>
+                  <div style="grid-column: span 2;">
+                    <label for="alert-message">Message to Waiting Passengers</label>
+                    <input
+                      id="alert-message"
+                      type="text"
+                      maxlength="160"
+                      required
+                      placeholder="e.g., Heavy rain along STAR Tollway. Expect 15 min delay."
+                    />
+                  </div>
+                </div>
+                <div class="control-row" style="margin-top: 10px;">
+                  <button type="submit" class="btn btn-warning btn-sm">Post Advisory</button>
+                  <button type="button" id="alert-clear-btn" class="btn btn-sm">Clear Advisory</button>
+                </div>
+              </form>
             </div>
-          </form>
+          </section>
         </div>
-        <div class="card table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Time Left</th>
-                <th>Bay</th>
-                <th>Route</th>
-                <th>Bus</th>
-                <th>Load</th>
-                <th>ETA</th>
-                <th>Weather</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody id="logs-tbody">
-              <tr><td colspan="8" class="hint-text">No trips dispatched yet.</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+      </div>
     </div>
   </main>
 
   <script type="module" src="./js/dispatcher.js"></script>
+  <script>
+    (() => {
+      const shell = document.getElementById("dashboard-section");
+      const railBtns = document.querySelectorAll("[data-desk-tab]");
+      const panels = document.querySelectorAll("[data-desk-panel]");
+      const showAllToggle = document.getElementById("ops-show-all-toggle");
+      const filterBar = document.getElementById("bay-status-filters");
+      const baysGrid = document.getElementById("dispatcher-bays-grid");
+      const emptyFilterEl = document.getElementById("bay-filter-empty");
+      const railCameraBtn = document.getElementById("rail-camera-btn");
+      const railAdvisoryBtn = document.getElementById("rail-advisory-btn");
+      const aiStopBtn = document.getElementById("ai-stop-btn");
+      const alertStatusEl = document.getElementById("alert-current-status");
+
+      let activeTab = "overview";
+
+      function applyView() {
+        const showAll = !!showAllToggle?.checked;
+        shell.classList.toggle("ops-show-all", showAll);
+        railBtns.forEach((btn) => {
+          const isCur = !showAll && btn.dataset.deskTab === activeTab;
+          btn.classList.toggle("active", isCur);
+          btn.setAttribute("aria-current", isCur ? "page" : "false");
+        });
+        panels.forEach((p) => {
+          p.classList.toggle("active", showAll || p.dataset.deskPanel === activeTab);
+        });
+      }
+
+      railBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeTab = btn.dataset.deskTab;
+          if (showAllToggle && showAllToggle.checked) {
+            showAllToggle.checked = false;
+          }
+          applyView();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        });
+      });
+
+      if (showAllToggle) {
+        showAllToggle.addEventListener("change", applyView);
+      }
+
+      // Live bay status filter pills and counts
+      function syncBayFilterCounts() {
+        if (!baysGrid) return;
+        const cards = [...baysGrid.querySelectorAll("[data-bay-id]")];
+        const counts = { ALL: cards.length, BOARDING: 0, QUEUED: 0, FULL: 0, OUT_OF_SERVICE: 0 };
+        cards.forEach((c) => {
+          if (c.querySelector(".status-BOARDING")) counts.BOARDING++;
+          else if (c.querySelector(".status-FULL")) counts.FULL++;
+          else if (c.querySelector(".status-OUT_OF_SERVICE")) counts.OUT_OF_SERVICE++;
+          else counts.QUEUED++;
+        });
+        Object.entries(counts).forEach(([k, v]) => {
+          const badge = filterBar?.querySelector(`[data-count-for="${k}"]`);
+          if (badge) badge.textContent = String(v);
+        });
+        const curFilter = baysGrid.dataset.bayFilter || "ALL";
+        if (emptyFilterEl) {
+          const noMatch = cards.length > 0 && (counts[curFilter] ?? 0) === 0;
+          emptyFilterEl.classList.toggle("hidden", !noMatch);
+        }
+      }
+
+      if (filterBar && baysGrid) {
+        filterBar.addEventListener("click", (e) => {
+          const pill = e.target.closest("[data-bay-filter]");
+          if (!pill) return;
+          const val = pill.dataset.bayFilter;
+          baysGrid.dataset.bayFilter = val;
+          filterBar.querySelectorAll(".ops-filter-pill").forEach((p) => p.classList.toggle("active", p === pill));
+          syncBayFilterCounts();
+        });
+
+        new MutationObserver(syncBayFilterCounts).observe(baysGrid, { childList: true });
+      }
+
+      // Live dot indicators on Camera and Advisory rail buttons
+      if (aiStopBtn && railCameraBtn) {
+        const syncCamDot = () => railCameraBtn.classList.toggle("has-indicator", !aiStopBtn.disabled);
+        new MutationObserver(syncCamDot).observe(aiStopBtn, { attributes: true, attributeFilter: ["disabled"] });
+        syncCamDot();
+      }
+
+      if (alertStatusEl && railAdvisoryBtn) {
+        const syncAlertDot = () => {
+          const txt = (alertStatusEl.textContent || "").toLowerCase();
+          railAdvisoryBtn.classList.toggle("has-indicator", txt.startsWith("live:"));
+        };
+        new MutationObserver(syncAlertDot).observe(alertStatusEl, { childList: true, characterData: true, subtree: true });
+        syncAlertDot();
+      }
+
+      applyView();
+    })();
+  </script>
 </body>
 </html>

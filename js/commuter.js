@@ -28,20 +28,20 @@ const mapResetBtn = document.getElementById("map-reset-btn");
 const STORAGE_BAYS = "arriversed_watch_bays";
 const STORAGE_TRIPS = "arriversed_watch_trips";
 
-const ROUTE_GEOMETRY_CACHE_KEY = "arriversed_osrm_corridor_v2";
+const ROUTE_GEOMETRY_CACHE_KEY = "arriversed_star_corridor_v3";
 
-// Fallback waypoints if OSRM is unreachable
 let SOUTHBOUND_PATH = [
-  [14.2059, 121.1566], // Calamba Crossing Terminal
-  [14.1915, 121.1485], // Turbina / SLEX
-  [14.1560, 121.1445], // Sto. Tomas STAR Tollway Entry
-  [14.1180, 121.1455], // Tanauan
-  [14.0750, 121.1550], // Malvar
-  [14.0280, 121.1610], // Balete
-  [13.9520, 121.1570], // Lipa City
-  [13.8930, 121.1320], // San Jose / Ibaan
+  [14.2059, 121.1566], // Calamba Crossing
+  [14.1850, 121.1475], // SLEX Southbound
+  [14.1560, 121.1445], // Sto. Tomas / STAR Tollway North
+  [14.1180, 121.1458], // Tanauan stretch
+  [14.0750, 121.1545], // Malvar stretch
+  [14.0280, 121.1605], // Balete / LIMA stretch
+  [13.9650, 121.1585], // STAR Tollway Lipa mainline (before exit)
+  [13.9320, 121.1510], // STAR Tollway Lipa mainline (past exit)
+  [13.8880, 121.1285], // Ibaan / San Jose stretch
   [13.8420, 121.0990], // STAR Tollway South
-  [13.8090, 121.0760], // Balagtas Rotonda
+  [13.8090, 121.0760], // Balagtas / Batangas entry
   [13.7885, 121.0617]  // Batangas City Grand Terminal
 ];
 let NORTHBOUND_PATH = [...SOUTHBOUND_PATH].reverse();
@@ -90,8 +90,15 @@ const busMarkers = new Map();
 
 async function loadRoadSnappedCorridor(routeLine) {
   try {
+    localStorage.removeItem("arriversed_osrm_corridor_v1");
+    localStorage.removeItem("arriversed_osrm_corridor_v2");
+  } catch {
+    // Ignore storage errors
+  }
+
+  try {
     const cached = JSON.parse(localStorage.getItem(ROUTE_GEOMETRY_CACHE_KEY) || "null");
-    if (Array.isArray(cached) && cached.length > 20) {
+    if (Array.isArray(cached) && cached.length > 10) {
       SOUTHBOUND_PATH = cached;
       NORTHBOUND_PATH = [...cached].reverse();
       routeLine.setLatLngs(SOUTHBOUND_PATH);
@@ -99,24 +106,18 @@ async function loadRoadSnappedCorridor(routeLine) {
       return;
     }
   } catch {
+    // Ignore cache parse errors
   }
 
   const osrmUrl =
-    "https://router.project-osrm.org/route/v1/driving/" +
-    "121.1566,14.2059;" + // Calamba Crossing Terminal
-    "121.1445,14.1560;" + // Sto. Tomas STAR Tollway entry
-    "121.1490,14.0750;" + // STAR Tollway Tanauan / Malvar stretch
-    "121.1430,13.9450;" + // STAR Tollway Lipa bypass (stays on expressway)
-    "121.1120,13.8680;" + // STAR Tollway Ibaan / San Jose stretch
-    "121.0617,13.7885" +  // Batangas City Grand Terminal
-    "?overview=full&geometries=geojson";
+    "https://router.project-osrm.org/route/v1/driving/121.1566,14.2059;121.0617,13.7885?overview=full&geometries=geojson";
 
   try {
     const res = await fetch(osrmUrl);
     if (!res.ok) return;
     const data = await res.json();
     const coords = data?.routes?.[0]?.geometry?.coordinates;
-    if (!Array.isArray(coords) || coords.length < 20) return;
+    if (!Array.isArray(coords) || coords.length < 10) return;
 
     const latLngs = coords.map(([lng, lat]) => [lat, lng]);
     SOUTHBOUND_PATH = latLngs;
@@ -129,6 +130,7 @@ async function loadRoadSnappedCorridor(routeLine) {
     try {
       localStorage.setItem(ROUTE_GEOMETRY_CACHE_KEY, JSON.stringify(latLngs));
     } catch {
+      // Ignore storage quota errors
     }
   } catch (err) {
     console.warn("Using fallback corridor path:", err);

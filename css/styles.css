@@ -941,3 +941,42 @@ tbody tr:hover {
 .corridor-map.map-dark-mode .leaflet-tile-pane {
   filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%);
 }
+
+.ui-icon {
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.inline-flex-gap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wx-sun {
+  color: #fbbf24;
+}
+
+.wx-partly {
+  color: #fcd34d;
+}
+
+.wx-rain {
+  color: #38bdf8;
+}
+
+.wx-storm {
+  color: #c084fc;
+}
+
+.wx-cloud {
+  color: #94a3b8;
+}
+
+.av-terminal-pin::before {
+  display: none;
+}
+
+.av-terminal-pin .ui-icon {
+  color: #f59e0b;
+}

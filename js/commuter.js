@@ -7,6 +7,7 @@ import {
   sendTransitNotification,
   showQuickToast
 } from "./notify.js";
+import { icons, getWeatherIcon } from "./icons.js";
 
 const badgeEl = document.getElementById("connection-badge");
 const clockEl = document.getElementById("clock-display");
@@ -82,7 +83,6 @@ let lastAlertTimestamp = 0;
 // Leaflet Map State
 let map = null;
 let streetLayer = null;
-let darkLayer = null;
 let currentMapTheme = "street";
 const busMarkers = new Map();
 
@@ -111,16 +111,16 @@ function initCorridorMap() {
 
   const calambaIcon = window.L.divIcon({
     className: "",
-    html: `<div class="av-terminal-pin">Calamba Terminal</div>`,
+    html: `<div class="av-terminal-pin">${icons.mapPin(12)}<span>Calamba Terminal</span></div>`,
     iconSize: [0, 0],
-    iconAnchor: [58, 12]
+    iconAnchor: [64, 12]
   });
 
   const batangasIcon = window.L.divIcon({
     className: "",
-    html: `<div class="av-terminal-pin">Batangas Grand Terminal</div>`,
+    html: `<div class="av-terminal-pin">${icons.mapPin(12)}<span>Batangas Grand Terminal</span></div>`,
     iconSize: [0, 0],
-    iconAnchor: [76, 12]
+    iconAnchor: [82, 12]
   });
 
   window.L.marker(SOUTHBOUND_PATH[0], { icon: calambaIcon })
@@ -207,8 +207,10 @@ function getShortBusLabel(vehicleLabel = "Bus") {
 
 function buildBusPopupHtml(trip, route, metrics) {
   return `
-    <div style="min-width: 175px;">
-      <div style="font-weight: 700; font-size: 0.88rem; margin-bottom: 2px;">${escapeHtml(trip.vehicleLabel || "Bus")}</div>
+    <div style="min-width: 185px;">
+      <div class="inline-flex-gap" style="font-weight: 700; font-size: 0.88rem; margin-bottom: 2px;">
+        ${icons.bus(14)}<span>${escapeHtml(trip.vehicleLabel || "Bus")}</span>
+      </div>
       <div style="color: #93a1b5; margin-bottom: 6px;">${escapeHtml(trip.routeName || route?.name || "Route")}</div>
       <div><strong>Progress:</strong> ${metrics.pct}%</div>
       <div><strong>Passengers:</strong> ${trip.passengers ?? 0} / ${trip.capacity ?? 45}</div>
@@ -227,7 +229,6 @@ function syncMapBusMarkers() {
 
   const activeIds = new Set(activeEntries.map(([id]) => id));
 
-  // Remove markers for trips that arrived or are filtered out
   for (const [tripId, marker] of busMarkers.entries()) {
     if (!activeIds.has(tripId)) {
       map.removeLayer(marker);
@@ -235,7 +236,6 @@ function syncMapBusMarkers() {
     }
   }
 
-  // Create or update live bus markers
   for (const [tripId, trip] of activeEntries) {
     const route = state.routes[trip.routeId] || {};
     const metrics = getTripProgressMetrics(trip, route);
@@ -255,9 +255,9 @@ function syncMapBusMarkers() {
       const shortLabel = escapeHtml(getShortBusLabel(trip.vehicleLabel));
       const busIcon = window.L.divIcon({
         className: "",
-        html: `<div class="av-bus-pin ${isNorth ? "northbound" : ""}"><span class="av-bus-pin-dot"></span>${shortLabel}</div>`,
+        html: `<div class="av-bus-pin ${isNorth ? "northbound" : ""}">${icons.bus(13)}<span>${shortLabel}</span></div>`,
         iconSize: [0, 0],
-        iconAnchor: [44, 12]
+        iconAnchor: [48, 12]
       });
 
       const marker = window.L.marker(pos, { icon: busIcon, zIndexOffset: 500 })
@@ -286,13 +286,13 @@ function syncNotifyButton() {
   const watchCount = watchedBays.size + watchedTrips.size;
 
   if (status === "granted") {
-    notifyBtn.textContent = watchCount > 0 ? `Alerts On (${watchCount})` : "Alerts On";
+    notifyBtn.innerHTML = `${icons.bellActive(14)}<span>${watchCount > 0 ? `Alerts On (${watchCount})` : "Alerts On"}</span>`;
     notifyBtn.classList.add("btn-alerts-on");
   } else if (status === "denied") {
-    notifyBtn.textContent = watchCount > 0 ? `In-App (${watchCount})` : "In-App Alerts";
+    notifyBtn.innerHTML = `${icons.bell(14)}<span>${watchCount > 0 ? `In-App (${watchCount})` : "In-App Alerts"}</span>`;
     notifyBtn.classList.remove("btn-alerts-on");
   } else {
-    notifyBtn.textContent = watchCount > 0 ? `Enable Alerts (${watchCount})` : "Turn On Alerts";
+    notifyBtn.innerHTML = `${icons.bell(14)}<span>${watchCount > 0 ? `Enable Alerts (${watchCount})` : "Turn On Alerts"}</span>`;
     notifyBtn.classList.remove("btn-alerts-on");
   }
 }
@@ -449,12 +449,15 @@ function renderTelemetry() {
       return `
         <div class="telemetry-card">
           <div class="telemetry-top">
-            <h3>${escapeHtml(r.name)}</h3>
-            <span class="eta-chip">${r.etaMinutes ?? "--"} min</span>
+            <h3 class="inline-flex-gap">${icons.road(15)}<span>${escapeHtml(r.name)}</span></h3>
+            <span class="eta-chip inline-flex-gap">${icons.clock(13)}<span>${r.etaMinutes ?? "--"} min</span></span>
           </div>
           <div class="telemetry-metrics">
             <span class="hint-text">${escapeHtml(delayText)}</span>
-            <span class="hint-text">${r.weatherTempC ?? "--"}&deg;C &middot; ${escapeHtml(r.weatherLabel ?? "Checking")}</span>
+            <span class="hint-text inline-flex-gap">
+              ${getWeatherIcon(r.weatherLabel, 16)}
+              <span>${r.weatherTempC ?? "--"}&deg;C &middot; ${escapeHtml(r.weatherLabel ?? "Checking")}</span>
+            </span>
           </div>
         </div>
       `;
@@ -570,7 +573,8 @@ function renderBays() {
                 class="btn btn-sm btn-watch ${isWatching ? "is-watching" : ""}"
                 data-watch-bay="${escapeHtml(bayId)}"
               >
-                ${isWatching ? "Following" : "Notify me"}
+                ${isWatching ? icons.bellActive(13) : icons.bell(13)}
+                <span>${isWatching ? "Following" : "Notify me"}</span>
               </button>
             </div>
           </div>
@@ -586,23 +590,29 @@ function renderBays() {
           <div class="bay-meta">
             <div>
               <span>Bus Assigned</span>
-              <strong>${
-                vehicle
-                  ? `${escapeHtml(vehicle.unitLabel)} <span class="plate-tag">${escapeHtml(vehicle.plateNumber || "--")}</span>`
-                  : "Waiting for bus"
-              }</strong>
+              <strong class="inline-flex-gap">
+                ${icons.bus(14)}
+                <span>${
+                  vehicle
+                    ? `${escapeHtml(vehicle.unitLabel)} <span class="plate-tag">${escapeHtml(vehicle.plateNumber || "--")}</span>`
+                    : "Waiting for bus"
+                }</span>
+              </strong>
             </div>
             <div>
               <span>Next Bus</span>
-              <strong>${escapeHtml(nextBusLabel)}</strong>
+              <strong class="inline-flex-gap">${icons.bus(14)}<span>${escapeHtml(nextBusLabel)}</span></strong>
             </div>
             <div>
               <span>Est. Travel Time</span>
-              <strong class="mono">${route.etaMinutes ?? "--"} min</strong>
+              <strong class="mono inline-flex-gap">${icons.clock(14)}<span>${route.etaMinutes ?? "--"} min</span></strong>
             </div>
             <div>
               <span>At Destination</span>
-              <strong>${route.weatherTempC ?? "--"}&deg;C, ${escapeHtml(route.weatherLabel || "--")}</strong>
+              <strong class="inline-flex-gap">
+                ${getWeatherIcon(route.weatherLabel, 15)}
+                <span>${route.weatherTempC ?? "--"}&deg;C, ${escapeHtml(route.weatherLabel || "--")}</span>
+              </strong>
             </div>
           </div>
         </article>
@@ -636,7 +646,7 @@ function renderEnRoute() {
         <article class="card" data-trip-id="${escapeHtml(tripId)}">
           <div class="card-header">
             <div>
-              <div class="card-title">${escapeHtml(trip.vehicleLabel || "Bus")}</div>
+              <div class="card-title inline-flex-gap">${icons.bus(16)}<span>${escapeHtml(trip.vehicleLabel || "Bus")}</span></div>
               <div class="card-sub">${escapeHtml(trip.routeName || route.name || "Route")} &middot; Left ${escapeHtml(trip.bayName || "Bay")}</div>
             </div>
             <div class="card-header-right">
@@ -646,14 +656,16 @@ function renderEnRoute() {
                 class="btn btn-sm"
                 data-locate-trip="${escapeHtml(tripId)}"
               >
-                Show on map
+                ${icons.mapPin(13)}
+                <span>Show on map</span>
               </button>
               <button
                 type="button"
                 class="btn btn-sm btn-watch ${isTracking ? "is-watching" : ""}"
                 data-watch-trip="${escapeHtml(tripId)}"
               >
-                ${isTracking ? "Tracking" : "Track alerts"}
+                ${isTracking ? icons.bellActive(13) : icons.bell(13)}
+                <span>${isTracking ? "Tracking" : "Track alerts"}</span>
               </button>
             </div>
           </div>
@@ -665,11 +677,11 @@ function renderEnRoute() {
           <div class="bay-meta">
             <div>
               <span>Departed</span>
-              <strong class="mono">${formatTime(trip.departedAt)}</strong>
+              <strong class="mono inline-flex-gap">${icons.clock(14)}<span>${formatTime(trip.departedAt)}</span></strong>
             </div>
             <div>
               <span>Passengers</span>
-              <strong class="mono">${trip.passengers ?? 0} / ${trip.capacity ?? 45}</strong>
+              <strong class="mono inline-flex-gap">${icons.users(14)}<span>${trip.passengers ?? 0} / ${trip.capacity ?? 45}</span></strong>
             </div>
           </div>
 

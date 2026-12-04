@@ -36,6 +36,7 @@ const alertClearBtn = document.getElementById("alert-clear-btn");
 const alertCurrentStatusEl = document.getElementById("alert-current-status");
 
 const baysGridEl = document.getElementById("dispatcher-bays-grid");
+const enRouteListEl = document.getElementById("dispatcher-en-route-grid");
 const syncTelemetryBtn = document.getElementById("sync-telemetry-btn");
 const telemetryStatusEl = document.getElementById("telemetry-status");
 
@@ -52,24 +53,6 @@ const routesTbody = document.getElementById("routes-tbody");
 const logsTbody = document.getElementById("logs-tbody");
 const exportCsvBtn = document.getElementById("export-csv-btn");
 
-// Dynamically insert En Route Fleet Cycling monitor below Bay Controls
-let enRouteListEl = document.getElementById("dispatcher-en-route-grid");
-if (!enRouteListEl && baysGridEl) {
-  const wrapper = document.createElement("div");
-  wrapper.style.marginTop = "18px";
-  wrapper.innerHTML = `
-    <div class="section-header" style="margin-bottom: 10px;">
-      <h3>Active En Route Buses (Auto-Cycles on Arrival)</h3>
-      <span class="hint-text">Click "Mark Arrived" to cycle a bus into the destination terminal queue immediately</span>
-    </div>
-    <div id="dispatcher-en-route-grid" class="grid-bays">
-      <div class="card hint-text">No buses currently en route.</div>
-    </div>
-  `;
-  baysGridEl.insertAdjacentElement("afterend", wrapper);
-  enRouteListEl = document.getElementById("dispatcher-en-route-grid");
-}
-
 let state = {
   bays: {},
   routes: {},
@@ -84,7 +67,7 @@ let telemetryTimer = null;
 let autoArrivalTimer = null;
 const completingTrips = new Set();
 
-// Initialize AI Vision Controller
+// Initialize Camera Counter
 const aiCounter = new AIVisionCounter({
   videoEl: document.getElementById("ai-video"),
   canvasEl: document.getElementById("ai-canvas"),
@@ -110,8 +93,19 @@ function getRouteTerminals(routeId, route = {}) {
 function formatTerminalName(code) {
   if (code === "batangas") return "Batangas City";
   if (code === "calamba") return "Calamba";
-  if (code === "en_route") return "En Route";
+  if (code === "en_route") return "On Road";
   return code || "Calamba";
+}
+
+function formatStatusLabel(status) {
+  const labels = {
+    BOARDING: "Boarding",
+    QUEUED: "Standby",
+    FULL: "Full",
+    DEPARTED: "On Road",
+    OUT_OF_SERVICE: "Closed"
+  };
+  return labels[status] || status.replace(/_/g, " ");
 }
 
 function getStandbyQueue(terminal, excludeVehId = "") {
@@ -155,7 +149,7 @@ loginForm.addEventListener("submit", async (e) => {
   try {
     await signInWithEmailAndPassword(auth, email, password);
   } catch (err) {
-    loginError.textContent = `Login failed: ${err.message}`;
+    loginError.textContent = `Sign in failed: ${err.message}`;
   }
 });
 
@@ -233,7 +227,7 @@ function attachListeners() {
   });
 }
 
-// Live Shift KPIs
+// Shift Summary KPIs
 function renderKpis() {
   const logs = Object.values(state.trip_logs || {});
   const totalTrips = logs.length;
@@ -250,12 +244,12 @@ function renderKpis() {
   if (kpiActiveBaysEl) kpiActiveBaysEl.textContent = `${operationalBays} / ${bays.length}`;
 }
 
-// Service Alert Broadcast Controls
+// Passenger Advisory Controls
 function renderAlertStatus() {
   if (!alertCurrentStatusEl) return;
   const alert = state.serviceAlert;
   if (alert && alert.active && alert.message) {
-    alertCurrentStatusEl.textContent = `Active (${(alert.level || "info").toUpperCase()}): "${alert.message}"`;
+    alertCurrentStatusEl.textContent = `Live: "${alert.message}"`;
     if (alertMessageEl && document.activeElement !== alertMessageEl) {
       alertMessageEl.value = alert.message;
     }
@@ -278,7 +272,7 @@ if (alertForm) {
       level: alertLevelEl.value || "warning",
       message,
       updatedAt: Date.now(),
-      updatedBy: auth.currentUser?.email || "admin"
+      updatedBy: auth.currentUser?.email || "dispatcher"
     });
   });
 }
@@ -290,7 +284,7 @@ if (alertClearBtn) {
       level: "info",
       message: "",
       updatedAt: Date.now(),
-      updatedBy: auth.currentUser?.email || "admin"
+      updatedBy: auth.currentUser?.email || "dispatcher"
     });
     if (alertMessageEl) alertMessageEl.value = "";
   });
@@ -320,7 +314,7 @@ async function setBaySeats(bayId, targetSeats) {
 function renderBays() {
   const bayEntries = Object.entries(state.bays || {});
   if (!bayEntries.length) {
-    baysGridEl.innerHTML = `<div class="card">No bays found in Firebase.</div>`;
+    baysGridEl.innerHTML = `<div class="card hint-text">No loading bays configured.</div>`;
     return;
   }
 
@@ -333,11 +327,11 @@ function renderBays() {
       .join("");
 
   const vehicleOptions = (selected) => {
-    const emptyOpt = `<option value="" ${!selected ? "selected" : ""}>-- Awaiting Incoming Bus --</option>`;
+    const emptyOpt = `<option value="" ${!selected ? "selected" : ""}>Waiting for incoming bus</option>`;
     const items = Object.entries(state.vehicles)
       .map(
         ([id, v]) =>
-          `<option value="${escapeHtml(id)}" ${id === selected ? "selected" : ""}>${escapeHtml(v.unitLabel)} (${escapeHtml(v.plateNumber)} - ${formatTerminalName(v.terminal)})</option>`
+          `<option value="${escapeHtml(id)}" ${id === selected ? "selected" : ""}>${escapeHtml(v.unitLabel)} (${escapeHtml(v.plateNumber)} | ${formatTerminalName(v.terminal)})</option>`
       )
       .join("");
     return emptyOpt + items;
@@ -350,22 +344,21 @@ function renderBays() {
       const capacity = Number(vehicle?.capacity || 45);
       const occupied = vehicle ? Number(bay.occupiedSeats ?? 0) : 0;
       const status = bay.status || "QUEUED";
-      const statusLabel = status.replace(/_/g, " ");
 
       const { origin } = getRouteTerminals(bay.routeId, route);
       const standby = getStandbyQueue(origin);
       const queueText = standby.length
-        ? `Next in Queue: ${standby.map(([, v]) => v.unitLabel).join(" -> ")}`
-        : `Standby Queue (${formatTerminalName(origin)}): Empty`;
+        ? `Queue: ${standby.map(([, v]) => v.unitLabel).join(", ")}`
+        : `No standby buses at ${formatTerminalName(origin)}`;
 
       return `
         <div class="card" data-bay-id="${escapeHtml(bayId)}">
           <div class="card-header">
             <div>
               <div class="card-title">${escapeHtml(bay.name || bayId)}</div>
-              <div class="card-sub">Updated: ${formatTime(bay.lastUpdated)}</div>
+              <div class="card-sub mono">Updated ${formatTime(bay.lastUpdated)}</div>
             </div>
-            <span class="pill status-${escapeHtml(status)}">${escapeHtml(statusLabel)}</span>
+            <span class="pill status-${escapeHtml(status)}">${escapeHtml(formatStatusLabel(status))}</span>
           </div>
 
           <div class="form-grid">
@@ -376,32 +369,32 @@ function renderBays() {
               </select>
             </div>
             <div>
-              <label>Vehicle</label>
+              <label>Assigned Bus</label>
               <select class="bay-vehicle-select" data-bay="${escapeHtml(bayId)}">
                 ${vehicleOptions(bay.vehicleId)}
               </select>
             </div>
           </div>
 
-          <div class="hint-text" style="margin: 6px 0 10px;">${escapeHtml(queueText)}</div>
+          <div class="hint-text" style="margin: 4px 0 12px;">${escapeHtml(queueText)}</div>
 
           <div class="seat-stats">
-            <div><span class="seat-big">${occupied}</span> / ${capacity} passengers</div>
-            <div class="hint-text">${Math.max(0, capacity - occupied)} left</div>
+            <div><span class="seat-big">${occupied}</span><span class="hint-text"> / ${capacity} passengers</span></div>
+            <div class="hint-text mono">${Math.max(0, capacity - occupied)} open</div>
           </div>
 
           <div class="control-row">
-            <button class="btn btn-sm" data-action="dec" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>-1 Seat</button>
-            <button class="btn btn-primary btn-sm" data-action="inc" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>+1 Seat</button>
-            <button class="btn btn-sm" data-action="reset-seats" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>Reset 0</button>
+            <button class="btn btn-sm" data-action="dec" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>-1</button>
+            <button class="btn btn-primary btn-sm" data-action="inc" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>+1 Passenger</button>
+            <button class="btn btn-sm" data-action="reset-seats" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>Clear Count</button>
           </div>
 
           <div class="control-row">
-            <button class="btn btn-sm" data-action="status" data-status="QUEUED" data-bay="${escapeHtml(bayId)}">Queued</button>
+            <button class="btn btn-sm" data-action="status" data-status="QUEUED" data-bay="${escapeHtml(bayId)}">Standby</button>
             <button class="btn btn-success btn-sm" data-action="status" data-status="BOARDING" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>Boarding</button>
             <button class="btn btn-warning btn-sm" data-action="status" data-status="FULL" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>Full</button>
-            <button class="btn btn-purple btn-sm" data-action="depart" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>Depart &amp; Cycle Next</button>
-            <button class="btn btn-danger btn-sm" data-action="status" data-status="OUT_OF_SERVICE" data-bay="${escapeHtml(bayId)}">Out of Service</button>
+            <button class="btn btn-purple btn-sm" data-action="depart" data-bay="${escapeHtml(bayId)}" ${!vehicle ? "disabled" : ""}>Dispatch Bus</button>
+            <button class="btn btn-danger btn-sm" data-action="status" data-status="OUT_OF_SERVICE" data-bay="${escapeHtml(bayId)}">Close Bay</button>
           </div>
         </div>
       `;
@@ -417,7 +410,7 @@ function renderEnRoutePanel() {
   );
 
   if (!entries.length) {
-    enRouteListEl.innerHTML = `<div class="card hint-text">No buses currently en route. Click "Depart &amp; Cycle Next" on a bay to dispatch a unit.</div>`;
+    enRouteListEl.innerHTML = `<div class="card hint-text">No buses currently on the road. Click "Dispatch Bus" on any bay when a unit leaves.</div>`;
     return;
   }
 
@@ -433,16 +426,16 @@ function renderEnRoutePanel() {
           <div class="card-header">
             <div>
               <div class="card-title">${escapeHtml(trip.vehicleLabel || "Bus")}</div>
-              <div class="card-sub">${escapeHtml(trip.routeName || "Route")} | Departed ${formatTime(trip.departedAt)}</div>
+              <div class="card-sub">${escapeHtml(trip.routeName || "Route")} &middot; Left ${formatTime(trip.departedAt)}</div>
             </div>
-            <span class="pill status-DEPARTED">EN ROUTE</span>
+            <span class="pill status-DEPARTED">On Road</span>
           </div>
           <div class="hint-text" style="margin-bottom: 10px;">
-            Est. ${minsLeft} min remaining | Heading to ${escapeHtml(destLabel)} Terminal (${trip.passengers ?? 0} passengers)
+            ~${minsLeft} min left to ${escapeHtml(destLabel)} &middot; ${trip.passengers ?? 0} passengers
           </div>
           <div class="control-row">
             <button class="btn btn-success btn-sm" data-arrive-trip="${escapeHtml(tripId)}">
-              Mark Arrived (Cycle to ${escapeHtml(destLabel)})
+              Confirm Arrival at ${escapeHtml(destLabel)}
             </button>
           </div>
         </div>
@@ -451,7 +444,7 @@ function renderEnRoutePanel() {
     .join("");
 }
 
-// Complete an En Route trip and cycle the bus into the destination terminal
+// Complete an En Route trip and return bus to destination terminal queue
 async function completeEnRouteTrip(tripId) {
   if (completingTrips.has(tripId)) return;
   const trip = state.en_route[tripId];
@@ -462,12 +455,10 @@ async function completeEnRouteTrip(tripId) {
     const now = Date.now();
     const destTerminal = trip.destTerminal || "batangas";
 
-    // Remove from en_route
     await remove(ref(db, dbPath(`en_route/${tripId}`)));
 
     if (!trip.vehicleId || !state.vehicles[trip.vehicleId]) return;
 
-    // If a bay at the destination terminal is currently empty, slot this bus straight into it
     const waitingBayEntry = Object.entries(state.bays || {}).find(([, b]) => {
       if (b.vehicleId || b.status === "OUT_OF_SERVICE") return false;
       const r = state.routes[b.routeId] || {};
@@ -585,7 +576,7 @@ baysGridEl.addEventListener("click", async (e) => {
     });
   } else if (action === "depart") {
     if (!bay.vehicleId || !state.vehicles[bay.vehicleId]) {
-      alert("No bus is currently assigned to this bay.");
+      alert("Assign a bus to this bay before dispatching.");
       return;
     }
 
@@ -594,9 +585,8 @@ baysGridEl.addEventListener("click", async (e) => {
     const { origin, dest } = getRouteTerminals(bay.routeId, route);
     const now = Date.now();
     const etaMins = Number(route.etaMinutes || 60);
-    const vehicleLabel = `${vehicle.unitLabel || "Unknown"} (${vehicle.plateNumber || "--"})`;
+    const vehicleLabel = `${vehicle.unitLabel || "Bus"} (${vehicle.plateNumber || "--"})`;
 
-    // 1. Add active en-route tracker with progress-weighted ETA checkpoint
     await push(ref(db, dbPath("en_route")), {
       bayId,
       bayName: bay.name || bayId,
@@ -616,7 +606,6 @@ baysGridEl.addEventListener("click", async (e) => {
       liveTotalEtaMinutes: etaMins
     });
 
-    // 2. Append permanent trip log entry
     await push(ref(db, dbPath("trip_logs")), {
       departedAt: now,
       bayId,
@@ -629,10 +618,9 @@ baysGridEl.addEventListener("click", async (e) => {
       capacity: Number(vehicle.capacity || 45),
       etaMinutes: etaMins,
       weather: `${route.weatherTempC ?? "--"}C ${route.weatherLabel || ""}`.trim(),
-      operatorEmail: auth.currentUser?.email || "admin"
+      operatorEmail: auth.currentUser?.email || "dispatcher"
     });
 
-    // 3. Mark departing vehicle EN_ROUTE and cycle the next standby bus into this bay
     const standby = getStandbyQueue(origin, bay.vehicleId);
     const nextVehId = standby.length ? standby[0][0] : "";
 
@@ -664,7 +652,7 @@ baysGridEl.addEventListener("click", async (e) => {
   }
 });
 
-// AI Camera Controls
+// Camera Controls
 function renderAiBayOptions() {
   const currentVal = aiBaySelect.value;
   aiBaySelect.innerHTML = Object.entries(state.bays)
@@ -692,7 +680,7 @@ aiStopBtn.addEventListener("click", () => {
   aiStopBtn.disabled = true;
 });
 
-// Progress-Weighted Live Traffic ETA Sync for Active En-Route Buses
+// Progress-Weighted Live Traffic ETA Sync
 async function syncEnRouteTripsEta() {
   const [routesSnap, tripsSnap] = await Promise.all([
     get(ref(db, dbPath("routes"))),
@@ -742,16 +730,15 @@ async function syncEnRouteTripsEta() {
   }
 }
 
-// Telemetry Sync
 async function runTelemetrySync() {
   syncTelemetryBtn.disabled = true;
-  telemetryStatusEl.textContent = "Syncing TomTom traffic and Open-Meteo weather...";
+  telemetryStatusEl.textContent = "Checking highway traffic and weather...";
   try {
     const notes = await syncAllRoutesTelemetry(state.routes);
     await syncEnRouteTripsEta();
-    telemetryStatusEl.textContent = `Last sync (${formatTime(Date.now())}): ${notes.join(" | ")}`;
+    telemetryStatusEl.textContent = `Updated ${formatTime(Date.now())} (${notes.join(" | ")})`;
   } catch (err) {
-    telemetryStatusEl.textContent = `Telemetry sync error: ${err.message}`;
+    telemetryStatusEl.textContent = `Refresh failed: ${err.message}`;
   } finally {
     syncTelemetryBtn.disabled = false;
   }
@@ -759,7 +746,7 @@ async function runTelemetrySync() {
 
 syncTelemetryBtn.addEventListener("click", runTelemetrySync);
 
-// Vehicles CRUD
+// Fleet CRUD
 vehicleForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const id = document.getElementById("veh-id").value.trim().replace(/\s+/g, "_");
@@ -781,14 +768,14 @@ function renderVehiclesTable() {
     .map(
       ([id, v]) => `
         <tr>
-          <td>${escapeHtml(id)}</td>
+          <td class="mono">${escapeHtml(id)}</td>
           <td>
             <div>${escapeHtml(v.unitLabel)}</div>
-            <div class="hint-text">${escapeHtml(formatTerminalName(v.terminal))} - ${escapeHtml((v.fleetStatus || "STANDBY").replace(/_/g, " "))}</div>
+            <div class="hint-text">${escapeHtml(formatTerminalName(v.terminal))} &middot; ${escapeHtml((v.fleetStatus || "STANDBY").replace(/_/g, " "))}</div>
           </td>
-          <td>${escapeHtml(v.plateNumber)}</td>
-          <td>${v.capacity}</td>
-          <td><button class="btn btn-danger btn-sm" data-del-veh="${escapeHtml(id)}">Delete</button></td>
+          <td class="mono">${escapeHtml(v.plateNumber)}</td>
+          <td class="mono">${v.capacity}</td>
+          <td><button class="btn btn-danger btn-sm" data-del-veh="${escapeHtml(id)}">Remove</button></td>
         </tr>
       `
     )
@@ -798,7 +785,7 @@ function renderVehiclesTable() {
 vehiclesTbody.addEventListener("click", async (e) => {
   const id = e.target.dataset.delVeh;
   if (!id) return;
-  if (confirm(`Delete vehicle ${id}?`)) {
+  if (confirm(`Remove bus ${id}?`)) {
     await remove(ref(db, dbPath(`vehicles/${id}`)));
   }
 });
@@ -825,11 +812,11 @@ function renderRoutesTable() {
     .map(
       ([id, r]) => `
         <tr>
-          <td>${escapeHtml(id)}</td>
+          <td class="mono">${escapeHtml(id)}</td>
           <td>${escapeHtml(r.name)}</td>
-          <td>${r.etaMinutes ?? "--"}m</td>
+          <td class="mono">${r.etaMinutes ?? "--"} min</td>
           <td>${r.weatherTempC ?? "--"}&deg;C</td>
-          <td><button class="btn btn-danger btn-sm" data-del-route="${escapeHtml(id)}">Delete</button></td>
+          <td><button class="btn btn-danger btn-sm" data-del-route="${escapeHtml(id)}">Remove</button></td>
         </tr>
       `
     )
@@ -839,19 +826,19 @@ function renderRoutesTable() {
 routesTbody.addEventListener("click", async (e) => {
   const id = e.target.dataset.delRoute;
   if (!id) return;
-  if (confirm(`Delete route ${id}?`)) {
+  if (confirm(`Remove route ${id}?`)) {
     await remove(ref(db, dbPath(`routes/${id}`)));
   }
 });
 
-// Trip Logs Table & CSV Export
+// Dispatch Log & CSV Download
 function renderLogsTable() {
   const entries = Object.values(state.trip_logs || {}).sort(
     (a, b) => (b.departedAt || 0) - (a.departedAt || 0)
   );
 
   if (!entries.length) {
-    logsTbody.innerHTML = `<tr><td colspan="7" class="hint-text">No trip logs recorded yet.</td></tr>`;
+    logsTbody.innerHTML = `<tr><td colspan="7" class="hint-text">No trips dispatched yet.</td></tr>`;
     return;
   }
 
@@ -859,12 +846,12 @@ function renderLogsTable() {
     .map(
       (log) => `
         <tr>
-          <td>${new Date(log.departedAt).toLocaleString()}</td>
+          <td class="mono">${new Date(log.departedAt).toLocaleString()}</td>
           <td>${escapeHtml(log.bayName)}</td>
           <td>${escapeHtml(log.routeName)}</td>
           <td>${escapeHtml(log.vehicleLabel)}</td>
-          <td>${log.passengers} / ${log.capacity}</td>
-          <td>${log.etaMinutes}</td>
+          <td class="mono">${log.passengers} / ${log.capacity}</td>
+          <td class="mono">${log.etaMinutes} min</td>
           <td>${escapeHtml(log.weather)}</td>
         </tr>
       `
@@ -877,7 +864,7 @@ exportCsvBtn.addEventListener("click", () => {
     (a, b) => (b.departedAt || 0) - (a.departedAt || 0)
   );
   if (!entries.length) {
-    alert("No trip logs to export yet.");
+    alert("No dispatched trips to export yet.");
     return;
   }
 
@@ -885,12 +872,12 @@ exportCsvBtn.addEventListener("click", () => {
     "Departed At",
     "Bay",
     "Route",
-    "Vehicle",
+    "Bus",
     "Passengers",
     "Capacity",
     "ETA Minutes",
     "Weather",
-    "Operator"
+    "Dispatcher"
   ];
   const rows = entries.map((l) => [
     new Date(l.departedAt).toISOString(),
@@ -912,7 +899,7 @@ exportCsvBtn.addEventListener("click", () => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `arriversed-trip-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = `arriversed-dispatch-log-${new Date().toISOString().slice(0, 10)}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 });

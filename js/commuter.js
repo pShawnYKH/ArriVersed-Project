@@ -4,7 +4,8 @@ import {
   initNotifications,
   enableNotifications,
   getNotificationStatus,
-  sendTransitNotification
+  sendTransitNotification,
+  showQuickToast
 } from "./notify.js";
 
 const badgeEl = document.getElementById("connection-badge");
@@ -17,28 +18,31 @@ const alertTimeEl = document.getElementById("service-alert-time");
 const telemetryStripEl = document.getElementById("telemetry-strip");
 const telemetryNoteEl = document.getElementById("telemetry-sync-note");
 const baysGridEl = document.getElementById("bays-grid");
+const enRouteGridEl = document.getElementById("en-route-grid");
 const filterTabsEl = document.getElementById("filter-tabs");
 
-// Dynamically insert En Route section right after the Live Terminal Bays section
-let enRouteGridEl = document.getElementById("en-route-grid");
-if (!enRouteGridEl && baysGridEl) {
-  const enRouteSection = document.createElement("section");
-  enRouteSection.className = "section";
-  enRouteSection.innerHTML = `
-    <div class="section-header">
-      <h2>Buses Currently En Route</h2>
-      <span class="hint-text">Live progress & traffic-synced highway ETA</span>
-    </div>
-    <div id="en-route-grid" class="grid-bays">
-      <div class="card hint-text">No buses currently en route.</div>
-    </div>
-  `;
-  const baysSection = baysGridEl.closest("section");
-  if (baysSection) {
-    baysSection.insertAdjacentElement("afterend", enRouteSection);
+const STORAGE_BAYS = "arriversed_watch_bays";
+const STORAGE_TRIPS = "arriversed_watch_trips";
+
+function loadSet(key) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(key) || "[]");
+    return new Set(Array.isArray(raw) ? raw : []);
+  } catch {
+    return new Set();
   }
-  enRouteGridEl = document.getElementById("en-route-grid");
 }
+
+function saveSet(key, setObj) {
+  try {
+    localStorage.setItem(key, JSON.stringify([...setObj]));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+const watchedBays = loadSet(STORAGE_BAYS);
+const watchedTrips = loadSet(STORAGE_TRIPS);
 
 let state = {
   bays: {},
@@ -50,7 +54,7 @@ let state = {
 };
 
 let prevBays = {};
-let prevEnRouteIds = new Set();
+let prevEnRoute = {};
 let hasLoadedBays = false;
 let hasLoadedEnRoute = false;
 let hasLoadedAlert = false;
@@ -69,14 +73,16 @@ updateClock();
 function syncNotifyButton() {
   if (!notifyBtn) return;
   const status = getNotificationStatus();
+  const watchCount = watchedBays.size + watchedTrips.size;
+
   if (status === "granted") {
-    notifyBtn.textContent = "Alerts On";
+    notifyBtn.textContent = watchCount > 0 ? `Alerts On (${watchCount})` : "Alerts On";
     notifyBtn.classList.add("btn-alerts-on");
   } else if (status === "denied") {
-    notifyBtn.textContent = "In-App Alerts Only";
+    notifyBtn.textContent = watchCount > 0 ? `In-App (${watchCount})` : "In-App Alerts";
     notifyBtn.classList.remove("btn-alerts-on");
   } else {
-    notifyBtn.textContent = "Enable Alerts";
+    notifyBtn.textContent = watchCount > 0 ? `Enable Alerts (${watchCount})` : "Turn On Alerts";
     notifyBtn.classList.remove("btn-alerts-on");
   }
 }
@@ -99,6 +105,60 @@ filterTabsEl.addEventListener("click", (e) => {
   renderBays();
   renderEnRoute();
 });
+
+// Per-Bay subscription click handler
+baysGridEl.addEventListener("click", async (e) => {
+  const btn = e.target.closest("button[data-watch-bay]");
+  if (!btn) return;
+  const bayId = btn.dataset.watchBay;
+  const bay = state.bays[bayId] || {};
+  const bayName = bay.name || bayId;
+
+  if (watchedBays.has(bayId)) {
+    watchedBays.delete(bayId);
+    saveSet(STORAGE_BAYS, watchedBays);
+    showQuickToast(`Stopped Following ${bayName}`, "You will no longer get alerts for this bay.", "info");
+  } else {
+    watchedBays.add(bayId);
+    saveSet(STORAGE_BAYS, watchedBays);
+    await enableNotifications({ silentWelcome: true });
+    showQuickToast(
+      `Following ${bayName}`,
+      "We will notify you when this bay boards, gets low on seats, or departs.",
+      "boarding"
+    );
+  }
+  syncNotifyButton();
+  renderBays();
+});
+
+// Per-Trip subscription click handler
+if (enRouteGridEl) {
+  enRouteGridEl.addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-watch-trip]");
+    if (!btn) return;
+    const tripId = btn.dataset.watchTrip;
+    const trip = state.en_route[tripId] || {};
+    const label = trip.vehicleLabel || "this bus";
+
+    if (watchedTrips.has(tripId)) {
+      watchedTrips.delete(tripId);
+      saveSet(STORAGE_TRIPS, watchedTrips);
+      showQuickToast("Tracking Off", `Stopped alerts for ${label}.`, "info");
+    } else {
+      watchedTrips.add(tripId);
+      saveSet(STORAGE_TRIPS, watchedTrips);
+      await enableNotifications({ silentWelcome: true });
+      showQuickToast(
+        `Tracking ${label}`,
+        "We will notify you when this bus reaches its destination terminal.",
+        "info"
+      );
+    }
+    syncNotifyButton();
+    renderEnRoute();
+  });
+}
 
 function getRouteOriginTerminal(routeId, route = {}) {
   if (route.direction === "northbound" || routeId === "batangas_to_calamba") {
@@ -138,13 +198,13 @@ function renderServiceAlert() {
 
   const level = alert.level || "info";
   const titles = {
-    info: "Terminal Advisory",
-    warning: "Service Warning",
-    urgent: "Urgent Terminal Alert"
+    info: "Terminal Notice",
+    warning: "Travel Advisory",
+    urgent: "Urgent Notice"
   };
 
   alertBannerEl.className = `alert-banner alert-${level}`;
-  alertTitleEl.textContent = titles[level] || "Terminal Advisory";
+  alertTitleEl.textContent = titles[level] || "Terminal Notice";
   alertTextEl.textContent = alert.message;
   alertTimeEl.textContent = alert.updatedAt ? formatTime(alert.updatedAt) : "";
 }
@@ -152,7 +212,7 @@ function renderServiceAlert() {
 function renderTelemetry() {
   const routeEntries = Object.entries(state.routes || {});
   if (!routeEntries.length) {
-    telemetryStripEl.innerHTML = `<div class="telemetry-card">No routes configured yet.</div>`;
+    telemetryStripEl.innerHTML = `<div class="telemetry-card hint-text">No routes available.</div>`;
     return;
   }
 
@@ -161,14 +221,17 @@ function renderTelemetry() {
     .map(([, r]) => {
       if (r.lastSynced && r.lastSynced > latestSync) latestSync = r.lastSynced;
       const delayText = r.trafficDelayMinutes > 0
-        ? `+${r.trafficDelayMinutes} min delay`
-        : "Clear flow";
+        ? `+${r.trafficDelayMinutes}m traffic`
+        : "Light traffic";
       return `
         <div class="telemetry-card">
-          <h3>${escapeHtml(r.name)}</h3>
+          <div class="telemetry-top">
+            <h3>${escapeHtml(r.name)}</h3>
+            <span class="eta-chip">${r.etaMinutes ?? "--"} min</span>
+          </div>
           <div class="telemetry-metrics">
-            <div><span class="hint-text">Highway ETA:</span> <strong>${r.etaMinutes ?? "--"} mins</strong> (${escapeHtml(delayText)})</div>
-            <div><span class="hint-text">Dest. Weather:</span> <strong>${r.weatherTempC ?? "--"}&deg;C</strong>, ${escapeHtml(r.weatherLabel ?? "Unknown")}</div>
+            <span class="hint-text">${escapeHtml(delayText)}</span>
+            <span class="hint-text">${r.weatherTempC ?? "--"}&deg;C &middot; ${escapeHtml(r.weatherLabel ?? "Checking")}</span>
           </div>
         </div>
       `;
@@ -176,8 +239,8 @@ function renderTelemetry() {
     .join("");
 
   telemetryNoteEl.textContent = latestSync
-    ? `Telemetry synced at ${formatTime(latestSync)}`
-    : "Telemetry not yet synced";
+    ? `Updated ${formatTime(latestSync)}`
+    : "Not refreshed yet";
 }
 
 function getTripProgressMetrics(trip, route) {
@@ -194,7 +257,7 @@ function getTripProgressMetrics(trip, route) {
   if (remainingMs <= 0) {
     return {
       pct: 100,
-      text: "Arriving at Destination Terminal (100%)"
+      text: "Arriving at destination terminal"
     };
   }
 
@@ -203,18 +266,29 @@ function getTripProgressMetrics(trip, route) {
   const pct = Math.round(liveProgress * 100);
 
   const distKm = Number(route?.distanceKm || 0);
-  const kmText = distKm > 0 ? ` (${(liveProgress * distKm).toFixed(1)} / ${distKm} km)` : "";
+  const kmText = distKm > 0 ? ` (${(liveProgress * distKm).toFixed(1)} km)` : "";
 
   const totalSec = Math.floor(remainingMs / 1000);
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
   const syncedTag =
-    trip.progressUpdatedAt && trip.progressUpdatedAt > trip.departedAt ? " | Traffic Synced" : "";
+    trip.progressUpdatedAt && trip.progressUpdatedAt > trip.departedAt ? " | Live traffic" : "";
 
   return {
     pct,
-    text: `En Route ${pct}%${kmText} | Est. Arrival in ${mins}m ${String(secs).padStart(2, "0")}s${syncedTag}`
+    text: `${pct}% of trip${kmText} | ~${mins}m ${String(secs).padStart(2, "0")}s left${syncedTag}`
   };
+}
+
+function formatStatusLabel(status) {
+  const labels = {
+    BOARDING: "Boarding",
+    QUEUED: "Standby",
+    FULL: "Full",
+    DEPARTED: "On the Road",
+    OUT_OF_SERVICE: "Closed"
+  };
+  return labels[status] || status.replace(/_/g, " ");
 }
 
 function renderBays() {
@@ -224,7 +298,7 @@ function renderBays() {
   });
 
   if (!bayEntries.length) {
-    baysGridEl.innerHTML = `<div class="card">No active bays for this route filter.</div>`;
+    baysGridEl.innerHTML = `<div class="card hint-text">No loading bays for this route.</div>`;
     return;
   }
 
@@ -238,23 +312,23 @@ function renderBays() {
       const pct = vehicle && capacity > 0 ? Math.round((occupied / capacity) * 100) : 0;
       const barClass = pct >= 95 ? "full" : pct >= 70 ? "warn" : "";
       const status = bay.status || "QUEUED";
-      const statusLabel = status.replace(/_/g, " ");
       const isOutOfService = status === "OUT_OF_SERVICE";
+      const isWatching = watchedBays.has(bayId);
 
       const originTerminal = getRouteOriginTerminal(bay.routeId, route);
       const standby = getStandbyQueue(originTerminal);
       const nextBusLabel = standby.length
-        ? `${standby[0][1].unitLabel} (+${standby.length - 1} waiting)`
+        ? `${standby[0][1].unitLabel}${standby.length > 1 ? ` (+${standby.length - 1})` : ""}`
         : "Waiting for incoming bus";
 
-      let seatHeadline = `<span class="seat-big">${seatsLeft}</span><span class="hint-text"> seats available</span>`;
-      let seatSub = `${occupied} / ${capacity} occupied (${pct}%)`;
+      let seatHeadline = `<span class="seat-big">${seatsLeft}</span><span class="hint-text"> seats open</span>`;
+      let seatSub = `${occupied} of ${capacity} seated`;
       if (isOutOfService) {
-        seatHeadline = `<span class="seat-big">Closed</span><span class="hint-text"> temporarily out of service</span>`;
-        seatSub = "Maintenance / Hold";
+        seatHeadline = `<span class="seat-big">Closed</span>`;
+        seatSub = "Temporarily unavailable";
       } else if (!vehicle) {
-        seatHeadline = `<span class="seat-big">Awaiting Bus</span>`;
-        seatSub = "Next incoming unit will auto-dock";
+        seatHeadline = `<span class="seat-big">No Bus Yet</span>`;
+        seatSub = "Next incoming unit will pull in";
       }
 
       return `
@@ -264,12 +338,21 @@ function renderBays() {
               <div class="card-title">${escapeHtml(bay.name || bayId)}</div>
               <div class="card-sub">${escapeHtml(route.name || "Unassigned Route")}</div>
             </div>
-            <span class="pill status-${escapeHtml(status)}">${escapeHtml(statusLabel)}</span>
+            <div class="card-header-right">
+              <span class="pill status-${escapeHtml(status)}">${escapeHtml(formatStatusLabel(status))}</span>
+              <button
+                type="button"
+                class="btn btn-sm btn-watch ${isWatching ? "is-watching" : ""}"
+                data-watch-bay="${escapeHtml(bayId)}"
+              >
+                ${isWatching ? "Following" : "Notify me"}
+              </button>
+            </div>
           </div>
 
           <div class="seat-stats">
             <div>${seatHeadline}</div>
-            <div class="hint-text">${seatSub}</div>
+            <div class="hint-text mono">${seatSub}</div>
           </div>
           <div class="progress-track">
             <div class="progress-fill ${barClass}" style="width: ${isOutOfService || !vehicle ? 0 : pct}%"></div>
@@ -277,19 +360,23 @@ function renderBays() {
 
           <div class="bay-meta">
             <div>
-              <span>Assigned Bus</span>
-              <strong>${vehicle ? `${escapeHtml(vehicle.unitLabel)} (${escapeHtml(vehicle.plateNumber || "--")})` : "Awaiting Incoming Unit"}</strong>
+              <span>Bus Assigned</span>
+              <strong>${
+                vehicle
+                  ? `${escapeHtml(vehicle.unitLabel)} <span class="plate-tag">${escapeHtml(vehicle.plateNumber || "--")}</span>`
+                  : "Waiting for bus"
+              }</strong>
             </div>
             <div>
-              <span>Next in Queue</span>
+              <span>Next Bus</span>
               <strong>${escapeHtml(nextBusLabel)}</strong>
             </div>
             <div>
-              <span>Highway ETA</span>
-              <strong>${route.etaMinutes ?? "--"} mins</strong>
+              <span>Est. Travel Time</span>
+              <strong class="mono">${route.etaMinutes ?? "--"} min</strong>
             </div>
             <div>
-              <span>Destination Weather</span>
+              <span>At Destination</span>
               <strong>${route.weatherTempC ?? "--"}&deg;C, ${escapeHtml(route.weatherLabel || "--")}</strong>
             </div>
           </div>
@@ -310,7 +397,7 @@ function renderEnRoute() {
     .sort(([, a], [, b]) => (b.departedAt || 0) - (a.departedAt || 0));
 
   if (!entries.length) {
-    enRouteGridEl.innerHTML = `<div class="card hint-text">No buses currently en route for this filter.</div>`;
+    enRouteGridEl.innerHTML = `<div class="card hint-text">No buses currently on the road.</div>`;
     return;
   }
 
@@ -318,28 +405,39 @@ function renderEnRoute() {
     .map(([tripId, trip]) => {
       const route = state.routes[trip.routeId] || {};
       const metrics = getTripProgressMetrics(trip, route);
+      const isTracking = watchedTrips.has(tripId);
+
       return `
         <article class="card" data-trip-id="${escapeHtml(tripId)}">
           <div class="card-header">
             <div>
               <div class="card-title">${escapeHtml(trip.vehicleLabel || "Bus")}</div>
-              <div class="card-sub">${escapeHtml(trip.routeName || route.name || "Route")} (from ${escapeHtml(trip.bayName || "Bay")})</div>
+              <div class="card-sub">${escapeHtml(trip.routeName || route.name || "Route")} &middot; Left ${escapeHtml(trip.bayName || "Bay")}</div>
             </div>
-            <span class="pill status-DEPARTED">EN ROUTE</span>
+            <div class="card-header-right">
+              <span class="pill status-DEPARTED">On Road</span>
+              <button
+                type="button"
+                class="btn btn-sm btn-watch ${isTracking ? "is-watching" : ""}"
+                data-watch-trip="${escapeHtml(tripId)}"
+              >
+                ${isTracking ? "Tracking" : "Track alerts"}
+              </button>
+            </div>
           </div>
 
-          <div class="progress-track" style="margin-bottom: 10px;">
-            <div class="progress-fill" data-progress-trip="${escapeHtml(tripId)}" style="width: ${metrics.pct}%"></div>
+          <div class="progress-track" style="margin-bottom: 12px;">
+            <div class="progress-fill enroute" data-progress-trip="${escapeHtml(tripId)}" style="width: ${metrics.pct}%"></div>
           </div>
 
           <div class="bay-meta">
             <div>
               <span>Departed</span>
-              <strong>${formatTime(trip.departedAt)}</strong>
+              <strong class="mono">${formatTime(trip.departedAt)}</strong>
             </div>
             <div>
-              <span>Passengers Onboard</span>
-              <strong>${trip.passengers ?? 0} / ${trip.capacity ?? 45}</strong>
+              <span>Passengers</span>
+              <strong class="mono">${trip.passengers ?? 0} / ${trip.capacity ?? 45}</strong>
             </div>
           </div>
 
@@ -355,7 +453,8 @@ function checkBayNotifications(nextBays) {
     const prev = prevBays[bayId];
     if (!prev) continue;
 
-    if (state.filter !== "all" && bay.routeId !== state.filter) continue;
+    // Only alert for bays the commuter explicitly subscribed to
+    if (!watchedBays.has(bayId)) continue;
 
     const bayName = bay.name || bayId;
     const routeName = state.routes[bay.routeId]?.name || "Route";
@@ -367,22 +466,22 @@ function checkBayNotifications(nextBays) {
     if (prev.status !== bay.status) {
       if (bay.status === "BOARDING") {
         sendTransitNotification({
-          title: `${bayName} Now Boarding`,
-          body: `${routeName} (${vehicle.unitLabel || "Bus"}) - ${nextLeft} seats available.`,
+          title: `${bayName} is Boarding`,
+          body: `${vehicle.unitLabel || "Bus"} (${routeName}) has ${nextLeft} open seats.`,
           tag: `bay-status-${bayId}`,
-          level: "info"
+          level: "boarding"
         });
       } else if (bay.status === "FULL") {
         sendTransitNotification({
-          title: `${bayName} is Now Full`,
-          body: `${routeName} has reached full seating capacity.`,
+          title: `${bayName} is Full`,
+          body: `${vehicle.unitLabel || "Bus"} for ${routeName} has no seats left.`,
           tag: `bay-status-${bayId}`,
           level: "warning"
         });
       } else if (bay.status === "OUT_OF_SERVICE") {
         sendTransitNotification({
-          title: `${bayName} Out of Service`,
-          body: `${bayName} (${routeName}) is temporarily unavailable.`,
+          title: `${bayName} Closed`,
+          body: `${bayName} (${routeName}) is temporarily out of service.`,
           tag: `bay-status-${bayId}`,
           level: "urgent"
         });
@@ -392,8 +491,8 @@ function checkBayNotifications(nextBays) {
 
     if (bay.status === "BOARDING" && prevLeft > 5 && nextLeft <= 5 && nextLeft > 0) {
       sendTransitNotification({
-        title: `Low Seats on ${bayName}`,
-        body: `Only ${nextLeft} seat${nextLeft === 1 ? "" : "s"} left for ${routeName} (${vehicle.unitLabel || "Bus"}).`,
+        title: `Only ${nextLeft} Seat${nextLeft === 1 ? "" : "s"} Left on ${bayName}`,
+        body: `${vehicle.unitLabel || "Bus"} (${routeName}) is almost full.`,
         tag: `bay-seats-${bayId}`,
         level: "warning"
       });
@@ -402,22 +501,44 @@ function checkBayNotifications(nextBays) {
 }
 
 function checkEnRouteNotifications(nextEnRoute) {
-  const nextIds = new Set(Object.keys(nextEnRoute));
+  // 1. Newly departed buses (notify if commuter was watching that bay)
   for (const [tripId, trip] of Object.entries(nextEnRoute)) {
-    if (prevEnRouteIds.has(tripId)) continue;
-    if (state.filter !== "all" && trip.routeId !== state.filter) continue;
+    if (prevEnRoute[tripId]) continue;
+    if (!watchedBays.has(trip.bayId)) continue;
+
+    // Automatically track the bus that just left their watched bay
+    watchedTrips.add(tripId);
+    saveSet(STORAGE_TRIPS, watchedTrips);
+    syncNotifyButton();
 
     sendTransitNotification({
-      title: `${trip.vehicleLabel || "Bus"} Departed ${trip.bayName || ""}`.trim(),
-      body: `${trip.routeName || "Route"} is now en route. Est. highway ETA: ${trip.etaMinutesAtDeparture || "--"} mins.`,
+      title: `${trip.vehicleLabel || "Bus"} Left ${trip.bayName || "Bay"}`,
+      body: `Now heading to ${trip.routeName || "destination"}. Est. ${trip.etaMinutesAtDeparture || "--"} min. Auto-tracking enabled.`,
       tag: `trip-depart-${tripId}`,
       level: "info"
     });
   }
-  prevEnRouteIds = nextIds;
+
+  // 2. Arrived buses (trip removed from en_route while commuter was tracking it)
+  for (const [tripId, oldTrip] of Object.entries(prevEnRoute)) {
+    if (nextEnRoute[tripId]) continue;
+    if (!watchedTrips.has(tripId)) continue;
+
+    watchedTrips.delete(tripId);
+    saveSet(STORAGE_TRIPS, watchedTrips);
+    syncNotifyButton();
+
+    sendTransitNotification({
+      title: `${oldTrip.vehicleLabel || "Bus"} Arrived`,
+      body: `Completed trip on ${oldTrip.routeName || "route"}.`,
+      tag: `trip-arrive-${tripId}`,
+      level: "boarding"
+    });
+  }
+
+  prevEnRoute = nextEnRoute;
 }
 
-// Tick en-route countdowns and progress bars every second
 setInterval(() => {
   document.querySelectorAll("[data-countdown-trip]").forEach((el) => {
     const tripId = el.dataset.countdownTrip;
@@ -436,7 +557,7 @@ setInterval(() => {
 onValue(
   ref(db, dbPath("bays")),
   (snap) => {
-    badgeEl.textContent = "LIVE";
+    badgeEl.textContent = "Live";
     badgeEl.className = "pill pill-live";
     const nextBays = snap.val() || {};
     if (hasLoadedBays) {
@@ -448,9 +569,9 @@ onValue(
     renderBays();
   },
   (err) => {
-    badgeEl.textContent = "ERROR";
+    badgeEl.textContent = "Offline";
     badgeEl.className = "pill pill-offline";
-    baysGridEl.innerHTML = `<div class="card error-text">Database error: ${escapeHtml(err.message)}</div>`;
+    baysGridEl.innerHTML = `<div class="card error-text">Unable to load live data: ${escapeHtml(err.message)}</div>`;
   }
 );
 
@@ -471,7 +592,19 @@ onValue(ref(db, dbPath("en_route")), (snap) => {
   if (hasLoadedEnRoute) {
     checkEnRouteNotifications(nextEnRoute);
   } else {
-    prevEnRouteIds = new Set(Object.keys(nextEnRoute));
+    prevEnRoute = nextEnRoute;
+    // Clean up stale watched trip IDs no longer on the road
+    let pruned = false;
+    for (const id of [...watchedTrips]) {
+      if (!nextEnRoute[id]) {
+        watchedTrips.delete(id);
+        pruned = true;
+      }
+    }
+    if (pruned) {
+      saveSet(STORAGE_TRIPS, watchedTrips);
+      syncNotifyButton();
+    }
   }
   hasLoadedEnRoute = true;
   state.en_route = nextEnRoute;
@@ -492,12 +625,12 @@ onValue(ref(db, dbPath("service_alert")), (snap) => {
     alertData.updatedAt !== lastAlertTimestamp
   ) {
     const titles = {
-      info: "Terminal Advisory",
-      warning: "Service Warning",
-      urgent: "Urgent Terminal Alert"
+      info: "Terminal Notice",
+      warning: "Travel Advisory",
+      urgent: "Urgent Notice"
     };
     sendTransitNotification({
-      title: titles[alertData.level] || "Terminal Advisory",
+      title: titles[alertData.level] || "Terminal Notice",
       body: alertData.message,
       tag: "arriversed-service-alert",
       level: alertData.level || "warning"

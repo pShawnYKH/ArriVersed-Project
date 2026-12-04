@@ -3,52 +3,27 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ArriVersed - Operator Console</title>
+  <meta name="theme-color" content="#090c11" />
+  <title>ArriVersed | Dispatch Desk</title>
   <link rel="stylesheet" href="./css/styles.css" />
-  <!-- TensorFlow.js & COCO-SSD for Client-Side AI Seat Counter -->
+  <!-- TensorFlow.js & COCO-SSD for Camera Passenger Counter -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
-  <style>
-    .kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-      gap: 12px;
-      margin-bottom: 18px;
-    }
-    .kpi-card {
-      padding: 14px 16px;
-    }
-    .kpi-label {
-      font-size: 0.78rem;
-      color: #94a3b8;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-    }
-    .kpi-value {
-      font-size: 1.55rem;
-      font-weight: 700;
-      margin-top: 4px;
-    }
-    .status-OUT_OF_SERVICE {
-      background: rgba(239, 68, 68, 0.18);
-      color: #fca5a5;
-      border: 1px solid rgba(239, 68, 68, 0.45);
-    }
-  </style>
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
+        <div class="brand-mark">AV</div>
         <div>
-          <h1>ArriVersed Console</h1>
-          <span>Authenticated Admin & Dispatcher Portal</span>
+          <h1>ArriVersed Dispatch</h1>
+          <span>Terminal Operations Desk</span>
         </div>
       </div>
       <div class="topbar-actions">
-        <a href="./index.html" class="btn btn-sm" target="_blank">Open Commuter Board</a>
-        <span id="operator-email" class="hint-text hidden"></span>
-        <button id="logout-btn" class="btn btn-danger btn-sm hidden">Log Out</button>
+        <a href="./index.html" class="btn btn-sm" target="_blank">Commuter Board</a>
+        <span id="operator-email" class="hint-text mono hidden"></span>
+        <button id="logout-btn" class="btn btn-danger btn-sm hidden">Sign Out</button>
       </div>
     </div>
   </header>
@@ -57,20 +32,20 @@
     <!-- Login View -->
     <section id="auth-section" class="auth-wrapper">
       <div class="card">
-        <h2 style="margin-bottom: 6px;">Operator Sign In</h2>
+        <h2 style="margin-bottom: 6px;">Dispatcher Sign In</h2>
         <p class="hint-text" style="margin-bottom: 16px;">
-          Sign in with your Firebase Admin Email and Password to manage bays, AI camera, and trip logs.
+          Sign in with your terminal account to manage loading bays, advisories, and trip records.
         </p>
         <form id="login-form">
           <div style="margin-bottom: 12px;">
             <label for="login-email">Email</label>
-            <input type="email" id="login-email" required placeholder="admin@arriversed.com" />
+            <input type="email" id="login-email" required placeholder="dispatcher@arriversed.ph" />
           </div>
           <div style="margin-bottom: 16px;">
             <label for="login-password">Password</label>
             <input type="password" id="login-password" required placeholder="Enter password" />
           </div>
-          <button type="submit" class="btn btn-primary" style="width: 100%;">Log In</button>
+          <button type="submit" class="btn btn-primary" style="width: 100%;">Sign In</button>
           <div id="login-error" class="error-text"></div>
         </form>
       </div>
@@ -78,7 +53,7 @@
 
     <!-- Protected Dashboard -->
     <div id="dashboard-section" class="hidden">
-      <!-- Shift Operations KPIs -->
+      <!-- Shift Summary -->
       <section class="section">
         <div class="kpi-grid">
           <div class="card kpi-card">
@@ -90,84 +65,95 @@
             <div id="kpi-passengers" class="kpi-value">0</div>
           </div>
           <div class="card kpi-card">
-            <div class="kpi-label">Avg. Bus Load</div>
+            <div class="kpi-label">Avg. Load</div>
             <div id="kpi-load" class="kpi-value">0%</div>
           </div>
           <div class="card kpi-card">
-            <div class="kpi-label">Operational Bays</div>
+            <div class="kpi-label">Open Bays</div>
             <div id="kpi-active-bays" class="kpi-value">0 / 0</div>
           </div>
         </div>
 
-        <!-- Live Service Alert Broadcaster -->
+        <!-- Passenger Advisory Broadcaster -->
         <div class="card">
           <div class="section-header" style="margin-bottom: 10px;">
-            <h3>Live Commuter Service Alert Broadcast</h3>
+            <h3>Passenger Advisory</h3>
             <span id="alert-current-status" class="hint-text">No active advisory</span>
           </div>
           <form id="alert-form">
             <div class="form-grid" style="align-items: end;">
               <div>
-                <label for="alert-level">Severity</label>
+                <label for="alert-level">Priority</label>
                 <select id="alert-level">
-                  <option value="info">Info (Boarding / General)</option>
-                  <option value="warning" selected>Warning (Traffic / Weather Delay)</option>
-                  <option value="urgent">Urgent (Disruption / Final Call)</option>
+                  <option value="info">Notice (Boarding / Schedule)</option>
+                  <option value="warning" selected>Delay (Traffic / Rain)</option>
+                  <option value="urgent">Urgent (Hold / Final Call)</option>
                 </select>
               </div>
               <div style="grid-column: span 2;">
-                <label for="alert-message">Advisory Message (Pushes to Commuter Phones & Board)</label>
+                <label for="alert-message">Message to Waiting Passengers</label>
                 <input
                   id="alert-message"
                   type="text"
                   maxlength="160"
                   required
-                  placeholder="e.g., Heavy rain along STAR Tollway - expect 15 min delay."
+                  placeholder="e.g., Heavy rain along STAR Tollway. Expect 15 min delay."
                 />
               </div>
             </div>
             <div class="control-row" style="margin-top: 10px;">
-              <button type="submit" class="btn btn-warning btn-sm">Broadcast Alert</button>
-              <button type="button" id="alert-clear-btn" class="btn btn-sm">Clear Active Alert</button>
+              <button type="submit" class="btn btn-warning btn-sm">Post Advisory</button>
+              <button type="button" id="alert-clear-btn" class="btn btn-sm">Clear Advisory</button>
             </div>
           </form>
         </div>
       </section>
 
-      <!-- 1. Bay Controls -->
+      <!-- Loading Bays -->
       <section class="section">
         <div class="section-header">
-          <h2>1. Live Terminal Bay Controls</h2>
-          <button id="sync-telemetry-btn" class="btn btn-primary btn-sm">Sync Traffic & Weather Now</button>
+          <h2>Loading Bays</h2>
+          <button id="sync-telemetry-btn" class="btn btn-primary btn-sm">Refresh Road & Weather</button>
         </div>
         <p id="telemetry-status" class="hint-text" style="margin-bottom: 12px;">
-          Auto-syncs every 5 minutes while console is open.
+          Traffic and weather refresh automatically every 5 minutes.
         </p>
         <div id="dispatcher-bays-grid" class="grid-bays"></div>
       </section>
 
-      <!-- 2. AI Webcam Counter -->
+      <!-- Active En Route Buses -->
       <section class="section">
         <div class="section-header">
-          <h2>2. AI Webcam Seat Counter (TensorFlow.js COCO-SSD)</h2>
-          <span id="ai-status" class="pill status-QUEUED">Idle</span>
+          <h2>Buses on the Road</h2>
+          <span class="hint-text">Arriving units automatically return to the destination terminal queue</span>
+        </div>
+        <div id="dispatcher-en-route-grid" class="grid-bays">
+          <div class="card hint-text">No buses currently on the road.</div>
+        </div>
+      </section>
+
+      <!-- Camera Passenger Counter (untouched DOM hooks for ai-vision.js) -->
+      <section class="section">
+        <div class="section-header">
+          <h2>Camera Passenger Counter</h2>
+          <span id="ai-status" class="pill status-QUEUED">Standby</span>
         </div>
         <div class="card">
           <div class="form-grid" style="align-items: end;">
             <div>
-              <label for="ai-bay-select">Target Bay</label>
+              <label for="ai-bay-select">Assigned Bay</label>
               <select id="ai-bay-select"></select>
             </div>
             <div>
-              <label for="ai-autosync">Auto-Sync Stable Count to Firebase</label>
+              <label for="ai-autosync">Seat Sync Mode</label>
               <select id="ai-autosync">
-                <option value="on">Enabled (2s debounce)</option>
-                <option value="off">Preview Only (Manual Override)</option>
+                <option value="on">Auto-update bay count (2s hold)</option>
+                <option value="off">Preview only (manual buttons)</option>
               </select>
             </div>
             <div class="control-row" style="margin-top: 0;">
-              <button id="ai-start-btn" class="btn btn-success">Start AI Camera</button>
-              <button id="ai-stop-btn" class="btn btn-danger" disabled>Stop Camera</button>
+              <button id="ai-start-btn" class="btn btn-success">Start Camera</button>
+              <button id="ai-stop-btn" class="btn btn-danger" disabled>Stop</button>
             </div>
           </div>
 
@@ -178,47 +164,45 @@
         </div>
       </section>
 
-      <!-- 3. Fleet & Route CRUD -->
+      <!-- Fleet & Routes -->
       <section class="section">
         <div class="section-header">
-          <h2>3. Fleet & Route Management (CRUD)</h2>
+          <h2>Fleet & Routes</h2>
         </div>
         <div class="grid-2">
-          <!-- Vehicles CRUD -->
           <div class="card">
-            <h3 style="margin-bottom: 10px;">Vehicles</h3>
+            <h3 style="margin-bottom: 10px;">Buses</h3>
             <form id="vehicle-form">
               <div class="form-grid">
                 <div>
-                  <label for="veh-id">Vehicle ID</label>
-                  <input id="veh-id" required placeholder="veh_03" />
+                  <label for="veh-id">Bus ID</label>
+                  <input id="veh-id" required placeholder="veh_07" />
                 </div>
                 <div>
-                  <label for="veh-unit">Unit Label</label>
-                  <input id="veh-unit" required placeholder="JAC Liner #305" />
+                  <label for="veh-unit">Bus Name / Body No.</label>
+                  <input id="veh-unit" required placeholder="JAPS #206" />
                 </div>
                 <div>
                   <label for="veh-plate">Plate Number</label>
                   <input id="veh-plate" required placeholder="NDF-9012" />
                 </div>
                 <div>
-                  <label for="veh-cap">Capacity</label>
+                  <label for="veh-cap">Seats</label>
                   <input id="veh-cap" type="number" min="1" max="100" value="45" required />
                 </div>
               </div>
-              <button type="submit" class="btn btn-primary btn-sm">Save Vehicle</button>
+              <button type="submit" class="btn btn-primary btn-sm">Save Bus</button>
             </form>
             <div class="table-wrap" style="margin-top: 14px;">
               <table>
                 <thead>
-                  <tr><th>ID</th><th>Unit</th><th>Plate</th><th>Cap</th><th>Action</th></tr>
+                  <tr><th>ID</th><th>Bus & Status</th><th>Plate</th><th>Seats</th><th></th></tr>
                 </thead>
                 <tbody id="vehicles-tbody"></tbody>
               </table>
             </div>
           </div>
 
-          <!-- Routes CRUD -->
           <div class="card">
             <h3 style="margin-bottom: 10px;">Routes</h3>
             <form id="route-form">
@@ -228,7 +212,7 @@
                   <input id="route-id" required placeholder="calamba_to_lipa" />
                 </div>
                 <div>
-                  <label for="route-name">Route Name</label>
+                  <label for="route-name">Route Label</label>
                   <input id="route-name" required placeholder="Calamba to Lipa" />
                 </div>
                 <div>
@@ -253,7 +237,7 @@
             <div class="table-wrap" style="margin-top: 14px;">
               <table>
                 <thead>
-                  <tr><th>ID</th><th>Name</th><th>ETA</th><th>Weather</th><th>Action</th></tr>
+                  <tr><th>ID</th><th>Route</th><th>ETA</th><th>Weather</th><th></th></tr>
                 </thead>
                 <tbody id="routes-tbody"></tbody>
               </table>
@@ -262,27 +246,27 @@
         </div>
       </section>
 
-      <!-- 4. Trip Logs & CSV Export -->
+      <!-- Dispatch Log -->
       <section class="section">
         <div class="section-header">
-          <h2>4. Departed Trip Logs</h2>
-          <button id="export-csv-btn" class="btn btn-success btn-sm">Export CSV</button>
+          <h2>Dispatch Log</h2>
+          <button id="export-csv-btn" class="btn btn-success btn-sm">Download CSV</button>
         </div>
         <div class="card table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Departed At</th>
+                <th>Time Left</th>
                 <th>Bay</th>
                 <th>Route</th>
                 <th>Bus</th>
-                <th>Passengers</th>
-                <th>ETA (mins)</th>
+                <th>Load</th>
+                <th>ETA</th>
                 <th>Weather</th>
               </tr>
             </thead>
             <tbody id="logs-tbody">
-              <tr><td colspan="7" class="hint-text">No trip logs recorded yet.</td></tr>
+              <tr><td colspan="7" class="hint-text">No trips dispatched yet.</td></tr>
             </tbody>
           </table>
         </div>
